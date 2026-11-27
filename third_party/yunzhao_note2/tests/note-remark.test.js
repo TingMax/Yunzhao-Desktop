@@ -169,17 +169,26 @@ describe('便签备注', () => {
     expect(notes).toContain(
       "fields.remark === undefined ? old.remark : String(fields.remark ?? '')"
     )
-    expect(notes).toContain('content = ?, content_color_ranges = ?, remark = ?, is_pinned = ?')
     expect(notes).toContain('remark: note.remark')
+    // 处理结果/进度与备注同属待办内容，写入时一起进库。
+    expect(notes).toContain('progress: note.progress')
+    expect(notes).toContain(
+      'content = ?, content_color_ranges = ?, remark = ?, progress = ?, is_pinned = ?'
+    )
   })
 
   it('protects both quick-edit fields from concurrent overwrites', () => {
     const preload = read('../src/preload/index.js')
     const ipc = read('../src/main/ipc/register-business-ipc.js')
 
-    expect(preload).toContain('updateNote: (id, fields, expectedContent, expectedRemark)')
+    expect(preload).toContain(
+      'updateNote: (id, fields, expectedContent, expectedRemark, expectedProgress)'
+    )
     expect(ipc).toContain('expectedContent !== undefined && current.content !== expectedContent')
     expect(ipc).toContain('expectedRemark !== undefined && current.remark !== expectedRemark')
+    expect(ipc).toContain(
+      "expectedProgress !== undefined && String(current.progress ?? '') !== expectedProgress"
+    )
   })
 
   it('shows the remark below the body and opens one shared two-field editor', () => {
@@ -208,7 +217,7 @@ describe('便签备注', () => {
     expect(remarkStyle).not.toContain('line-clamp')
     expect(editor).toContain('v-model="contentDraft"')
     expect(editor).toContain('v-model="remarkDraft"')
-    expect(editor).toContain('{ content, remark }')
+    expect(editor).toContain('{ content, remark, progress }')
   })
 
   it('uses an independently persisted remark font size while retaining the secondary color', () => {
