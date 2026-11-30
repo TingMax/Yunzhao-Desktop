@@ -45,7 +45,11 @@ void CheckSettings()
             parsed.notifyPlacement == L"topRight", "all display and notification preferences survive saving");
     Require(Settings::FromJson(LR"({"taskbarRightPrimaryOnly":false})", settings, parsed) && !parsed.taskbarRightPrimaryOnly &&
             parsed.showTray && parsed.showStatus && parsed.showClock && !parsed.showNotifications,
-        "disabling the primary-only group retains individual content switches, and the retired bell stays off");
+        "disabling the primary-only group retains individual content switches");
+    Require(Settings::FromJson(LR"({"showNotifications":true})", settings, parsed) && parsed.showNotifications,
+        "showNotifications can be turned on");
+    Require(Settings::FromJson(LR"({"showNotifications":false})", parsed, parsed) && !parsed.showNotifications,
+        "showNotifications can be turned off again");
     Require(Settings::FromJson(LR"({"taskbarRightPrimaryOnly":"bad"})", settings, parsed) && parsed.taskbarRightPrimaryOnly,
         "malformed primary-only visibility retains the current value");
     Require(Settings::FromJson(LR"({})", settings, parsed) && parsed.taskbarRightPrimaryOnly, "partial updates retain primary-only visibility");

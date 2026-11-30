@@ -538,8 +538,10 @@
                         <TextBlock Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" Text="壁纸导入、节假日下载、查看日志、恢复默认和清空待办仍在日历自己的设置里完成，那些操作要打开文件或确认对话框。" />
                             </StackPanel>
                         </Border>
-                        <StackPanel x:Name="CalendarGallery" Visibility="Collapsed" />
-                        <TextBlock x:Name="CalendarHint" Visibility="Collapsed" />
+                        <TextBlock Text="添加到桌面" Style="{StaticResource SectionStyle}" />
+                        <StackPanel x:Name="CalendarGallery" Spacing="10" />
+                        <TextBlock x:Name="CalendarHint" Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap"
+                                   Text="按住拖到桌面上。桌面上已经有的不会再放一个" />
                     </StackPanel>
 
                     <!-- ==== Stage Manager: the desktop with its strip, cards that swap when clicked ==== -->
@@ -562,14 +564,15 @@
                         <Border Style="{StaticResource TileStyle}">
                             <StackPanel x:Name="IslandPage" Spacing="10" />
                         </Border>
-                        <Border x:Name="IslandHost" Height="0" Visibility="Collapsed" />
-                        <Border x:Name="StagePreview" Height="0" Visibility="Collapsed" SizeChanged="OnStagePreviewSizeChanged">
+                        <Border x:Name="IslandHost" MinHeight="120" Visibility="Visible" />
+                        <TextBlock Text="台前调度预览" Style="{StaticResource SectionStyle}" Margin="0,8,0,0" />
+                        <Border x:Name="StagePreview" Height="300" CornerRadius="28" SizeChanged="OnStagePreviewSizeChanged">
                             <Grid>
                                 <Canvas x:Name="StageCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
                                 <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
-                        <Grid Visibility="Collapsed">
+                        <Grid>
                             <TextBlock x:Name="StageCaption" Style="{StaticResource FootnoteStyle}" VerticalAlignment="Center" Margin="4,0,0,0" />
                             <Button x:Name="StageReplay" Content="演示切换" Click="OnStageReplay" HorizontalAlignment="Right" />
                         </Grid>
@@ -897,8 +900,8 @@
                         <StackPanel x:Name="SideNotify" Style="{StaticResource InspectorPageStyle}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="任务栏" Style="{StaticResource SectionStyle}" />
-                                <local:ToggleTile x:Name="NotificationsSwitch" Title="通知按钮" SwitchName="显示通知按钮" Toggled="OnBarContentToggled" Flat="True" Visibility="Collapsed" />
-                                <TextBlock Text="通知显示在屏幕顶部的灵动岛上，任务栏不再放通知按钮。" Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" />
+                                <local:ToggleTile x:Name="NotificationsSwitch" Title="通知按钮" SwitchName="显示通知按钮" Toggled="OnBarContentToggled" Flat="True" />
+                                <TextBlock Text="打开后任务栏显示铃铛，用来打开通知中心；关闭只藏按钮，不关闭通知来源。通知也可出现在灵动岛上。" Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" />
                             </StackPanel>
                             <StackPanel>
                                 <Grid>

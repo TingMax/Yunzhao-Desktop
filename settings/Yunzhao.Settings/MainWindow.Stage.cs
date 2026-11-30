@@ -114,7 +114,7 @@ public sealed partial class MainWindow
     // Lays the desktop out again from the model; `animate`: the stage and the strip come in.
     private void ShowStagePreview(bool animate)
     {
-        return;
+        if (StagePreview.Visibility != Visibility.Visible) return;
         if (ContinuousCorners.Original(StagePreview) is not ImageBrush) StagePreview.Background = PhotoBrush();
         if (!_stagePointerHooked)
         {

@@ -268,6 +268,7 @@ public sealed partial class MainWindow
         }
         var hint = error == null ? $"已把“{c.Name}”放到桌面上。"
             : error == "removed" ? $"已把“{c.Name}”从桌面移除。"
+            : error.Contains("turned off") ? "桌面组件已关闭：先打开「桌面组件」。"
             : error.Contains("room") ? "桌面上没有空位了：先移除或缩小一个组件。" : "没有添加：" + error;
         if (c.Kind == "calendar") CalendarHint.Text = hint;
         else WidgetHint.Text = hint;

@@ -1,6 +1,10 @@
 #include <winres.h>
 #include "resource.h"
 
+// Single source of truth for the Yunzhao release number is
+//   project(yunzhao_native VERSION x.y.z) in native/CMakeLists.txt.
+// Keep FILEVERSION / PRODUCTVERSION / FileVersion / ProductVersion here in sync
+// when bumping that project VERSION (tools/build.ps1 asserts the match).
 IDI_YUNZHAO ICON "../../assets/yunzhao.ico"
 
 VS_VERSION_INFO VERSIONINFO

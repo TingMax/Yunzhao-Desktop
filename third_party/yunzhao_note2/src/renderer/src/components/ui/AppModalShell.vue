@@ -121,7 +121,9 @@ onBeforeUnmount(() => {
   if (focusFrame !== null) cancelAnimationFrame(focusFrame)
   restoreFocusedElement(previouslyFocused)
   freeBlur()
-  props.queue?.finishLeave()
+  // External queues keep `requested` true until the owner clears it; force-release
+  // so an unmounted shell cannot leave the ticket stuck forever.
+  props.queue?.finishLeave({ force: true })
 })
 </script>
 

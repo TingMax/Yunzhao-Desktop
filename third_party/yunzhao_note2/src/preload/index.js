@@ -503,11 +503,6 @@ const api = {
   yunzhaoDayHold: () => ipcRenderer.invoke('yunzhao:day-hold'),
   yunzhaoDayReveal: () => ipcRenderer.invoke('yunzhao:day-reveal'),
   yunzhaoDayEdit: (id) => ipcRenderer.send('yunzhao:day-edit', id),
-  onYunzhaoDayData: (callback) => {
-    const handler = (_event, data) => callback(data || {})
-    ipcRenderer.on('yunzhao:day-data', handler)
-    return () => ipcRenderer.removeListener('yunzhao:day-data', handler)
-  },
   onYunzhaoDayCreate: (callback) => {
     const handler = (_event, dateKey) => callback(dateKey)
     ipcRenderer.on('yunzhao:day-create', handler)

@@ -911,7 +911,7 @@ void Bar::Relayout()
     const bool showClock = showRight && st.showClock;
     const bool showTray = showRight && st.showTray;
     const bool showStatus = showRight && st.showStatus;
-    const bool showNotifications = false; // notices are shown on the island, not as a bell
+    const bool showNotifications = showRight && st.showNotifications;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
     // feedback); the plate has the same gap `v` to the top and bottom edge,
@@ -1719,6 +1719,7 @@ void Bar::GuardStacking(const wchar_t* why)
     // not apps: they always cover the monitor, and counting them held the bar down
     // forever (it could not be brought back at all).
     const bool fullscreenFrame = cover && IsWindowVisible(cover) && !IsIconic(cover) && !ShellSurface(cover) &&
+                                 !SystemCompose(cover) &&
                                  !(GetWindowLongW(cover, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) &&
                                  CoversMonitor(cover, hmonitor_);
     if (fullscreenFrame) {
@@ -2240,6 +2241,8 @@ bool Bar::RenderSession()
                     ps.renderer = std::make_unique<GlassRenderer>(gpu, p.hwnd, bufferW, bufferH, false, false, p.desktop);
                 } catch (const winrt::hresult_error& e) {
                     Log(L"render: popup glass unavailable: 0x%08X", static_cast<unsigned>(e.code()));
+                    // Unblock a surface waiting on WM_GLASS_PRESENTED (presentPending_ forever).
+                    GlassPresented(p.hwnd, p.gen);
                     continue;
                 }
             }

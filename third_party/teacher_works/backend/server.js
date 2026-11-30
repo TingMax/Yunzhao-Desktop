@@ -22,8 +22,8 @@ app.use(cors());
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
-// Serve uploaded files statically
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Uploaded files require auth (Bearer or tw_token cookie for <img>/download).
+app.use('/uploads', authMiddleware, express.static(path.join(__dirname, 'uploads')));
 
 // Routes
 const API_PREFIX = '/api/v1';

@@ -4,3 +4,5 @@ database.sqlite
 class-*.sqlite
 *.log
 .DS_Store
+.jwt-secret
+.initial-admin-password

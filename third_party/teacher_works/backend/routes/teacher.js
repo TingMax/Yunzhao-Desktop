@@ -16,6 +16,14 @@ function contentDisposition(filename) {
   return `attachment; filename="${encoded}"; filename*=UTF-8''${encoded}`;
 }
 
+// Keep multer destinations under uploads/: basename + strip traversal / control chars.
+function sanitizeMulterFilename(originalname) {
+  let base = path.basename(String(originalname || 'file')).trim();
+  base = base.replace(/[\0\r\n]/g, '').replace(/[/\\]/g, '_').replace(/\.\.+/g, '_');
+  if (!base || base === '.' || base === '..') base = 'file';
+  return base;
+}
+
 // Setup multer for file uploads
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -27,10 +35,31 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + '-' + file.originalname);
+    cb(null, uniqueSuffix + '-' + sanitizeMulterFilename(file.originalname));
   }
 });
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: 10 * 1024 * 1024, files: 12 },
+});
+
+// Basename-only check (same idea as ai-grading.js): reject .. and path separators.
+function safeUploadName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return null;
+  const base = path.basename(raw);
+  if (base !== raw || base.includes('..')) return null;
+  return base;
+}
+
+function unlinkUpload(name) {
+  const base = safeUploadName(name);
+  if (!base) return;
+  const filePath = path.join(__dirname, '..', 'uploads', base);
+  if (fs.existsSync(filePath)) {
+    try { fs.unlinkSync(filePath); } catch (e) { /* 忽略删除失败 */ }
+  }
+}
 
 // Standard response formatter
 // 正确映射业务状态码到 HTTP 状态码
@@ -85,10 +114,7 @@ router.delete('/resources/:id', async (req, res) => {
     const resource = await db.get('SELECT * FROM resources WHERE id = ?', [id]);
     
     if (resource && resource.file_path) {
-      const filePath = path.join(__dirname, '..', 'uploads', resource.file_path);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
+      unlinkUpload(resource.file_path);
     }
     
     // 解除试卷对该资源的引用，避免悬挂引用（导出/预览时 resource_title 变空）
@@ -324,16 +350,14 @@ router.put('/exam-records/:id', upload.array('images', 6), async (req, res) => {
       const newImages = req.files.map(f => f.filename);
       image_path = image_path ? image_path + ',' + newImages.join(',') : newImages.join(',');
     }
-    // 删除图片：移除指定文件名并删除磁盘文件
+    // 删除图片：仅允许 basename，防止穿越出 uploads/
     if (remove_images) {
-      const removed = Array.isArray(remove_images) ? remove_images : String(remove_images).split(',');
-      removed.forEach(file => {
-        const filePath = path.join(__dirname, '..', 'uploads', file.trim());
-        if (fs.existsSync(filePath)) {
-          try { fs.unlinkSync(filePath); } catch (e) { /* 忽略删除失败 */ }
-        }
-      });
-      const keepList = (image_path || '').split(',').filter(f => f && !removed.includes(f.trim()));
+      const removedRaw = (Array.isArray(remove_images) ? remove_images : String(remove_images).split(','))
+        .map(f => String(f).trim()).filter(Boolean);
+      const removedSafe = removedRaw.map(safeUploadName).filter(Boolean);
+      removedSafe.forEach(unlinkUpload);
+      const removedSet = new Set([...removedRaw, ...removedSafe]);
+      const keepList = (image_path || '').split(',').map(f => f.trim()).filter(f => f && !removedSet.has(f));
       image_path = keepList.length ? keepList.join(',') : null;
     }
 
@@ -1053,16 +1077,14 @@ router.put('/homework-records/:id', upload.array('images', 6), async (req, res) 
       const newImages = req.files.map(f => f.filename);
       image_path = image_path ? image_path + ',' + newImages.join(',') : newImages.join(',');
     }
-    // 删除图片：移除指定文件名并删除磁盘文件
+    // 删除图片：仅允许 basename，防止穿越出 uploads/
     if (remove_images) {
-      const removed = Array.isArray(remove_images) ? remove_images : String(remove_images).split(',');
-      removed.forEach(file => {
-        const filePath = path.join(__dirname, '..', 'uploads', file.trim());
-        if (fs.existsSync(filePath)) {
-          try { fs.unlinkSync(filePath); } catch (e) { /* 忽略删除失败 */ }
-        }
-      });
-      const keepList = (image_path || '').split(',').filter(f => f && !removed.includes(f.trim()));
+      const removedRaw = (Array.isArray(remove_images) ? remove_images : String(remove_images).split(','))
+        .map(f => String(f).trim()).filter(Boolean);
+      const removedSafe = removedRaw.map(safeUploadName).filter(Boolean);
+      removedSafe.forEach(unlinkUpload);
+      const removedSet = new Set([...removedRaw, ...removedSafe]);
+      const keepList = (image_path || '').split(',').map(f => f.trim()).filter(f => f && !removedSet.has(f));
       image_path = keepList.length ? keepList.join(',') : null;
     }
 

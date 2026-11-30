@@ -59,7 +59,7 @@ function Fixture() {
   const visibleTodo = syncUpdateTodo([], { ...state, hasVersion: state.nextVersion !== "" }, "Update").length > 0;
   return <>
     <IslandHeader isExpanded={expanded} page={page} features={{ todo: false, music: true, clipboard: false, shelf: false, vault: true,
-      agents: true, translation: true, qq: true, wechat: true, wecom: true, qqMail: true }} pageOrder={["music", "vault", "translation"]}
+      agents: true, translation: true, qq: true, wechat: true, wecom: true, qqMail: true }} pageOrder={["todo", "music", "clipboard", "shelf", "vault", "translation"]}
       pageButtonStyle={style} onPageOrderChange={() => {}} showTitle={false} isDetached={false} agentVisualState="idle"
       agentStatusLabel="Agent" qqNotificationCount={0} wechatPending={false} wecomPending={false} onPageChange={changePage} onCollapse={() => changeExpanded(false)}
       onOpenSettings={() => {}} onOpenMessages={() => {}} onOpenTranslator={() => {}} onResetPosition={() => {}}

@@ -241,7 +241,6 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     flag(L"showTray", s.showTray);
     flag(L"showStatus", s.showStatus);
     flag(L"showNotifications", s.showNotifications);
-    s.showNotifications = false;
     flag(L"autoWidth", s.autoWidth);
     flag(L"showRunning", s.showRunning);
     num(L"notifyTimeout", s.notifyTimeout);

@@ -22,6 +22,57 @@ internal static class ReleaseInstaller
     private sealed record Download(ReleaseInfo Release, Guid Job, string? Error = null);
     internal sealed record TransferStatus(string Text, bool CanRetry = false);
 
+    // Update.ps1 writes state.json before the install↔backup swap. If the helper
+    // died mid-swap, finish or roll back before offering another download.
+    internal static void TryRepairInterruptedSwap()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string cache in UpdateCaches())
+        {
+            if (!seen.Add(Path.GetFullPath(cache))) continue;
+            string journal = Path.Combine(cache, "state.json");
+            if (!File.Exists(journal)) continue;
+            string script = Path.Combine(cache, "Update.ps1");
+            if (!File.Exists(script))
+                script = Path.Combine(AppContext.BaseDirectory, "Update.ps1");
+            if (!File.Exists(script)) continue;
+            string ready = Path.Combine(cache, "ready.json");
+            var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                "WindowsPowerShell", "v1.0", "powershell.exe"))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = cache,
+            };
+            foreach (string arg in new[]
+                     {
+                         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+                         "-StatePath", ready, "-RecoverOnly",
+                     })
+                start.ArgumentList.Add(arg);
+            using var helper = Process.Start(start);
+            helper?.WaitForExit(120_000);
+        }
+    }
+
+    private static IEnumerable<string> UpdateCaches()
+    {
+        string root = Path.Combine(Path.GetDirectoryName(CoreClient.SettingsPath)!, "Updates");
+        if (!Directory.Exists(root)) yield break;
+        // Prefer this install's cache when the live tree is still discoverable.
+        try
+        {
+            if (CoreClient.CoreExe() != null && Directory.Exists(CacheDirectory))
+                yield return CacheDirectory;
+        }
+        catch (IOException) { }
+        foreach (string dir in Directory.EnumerateDirectories(root))
+        {
+            if (File.Exists(Path.Combine(dir, "state.json")))
+                yield return dir;
+        }
+    }
+
     internal static Prepared? ReadPrepared(Version current)
     {
         var ready = ReadJson<Prepared>(StatePath);
@@ -64,8 +115,11 @@ internal static class ReleaseInstaller
         if (download == null || download.Release.Version <= CurrentVersion) return null;
         if (download.Error != null) return new("更新准备失败，请重试", true);
         using var job = BitsTransfer.Open(download.Job);
+        // Job gone but the zip remains: the finish worker never ran (or died).
+        // Offer retry so ResumeBackgroundDownload → Queue → Finish can finalize it,
+        // instead of polling 「正在准备更新…」 forever with CanRetry=false.
         if (job == null) return File.Exists(Path.Combine(WorkDirectory, "release.zip"))
-            ? new("正在准备更新…") : new("下载未完成，请重试", true);
+            ? new("更新准备中断，请重试", true) : new("下载未完成，请重试", true);
         if (job.CurrentState == BitsTransfer.State.Error)
         {
             // The package this job was fetching is gone from the server (its zip
@@ -133,6 +187,7 @@ internal static class ReleaseInstaller
             mutex = new Mutex(false, @"Local\Yunzhao.Update." + Path.GetFileName(cache));
             try { mutex.WaitOne(); } catch (AbandonedMutexException) { }
             acquired = true;
+            TryRepairInterruptedSwap();
             // Read once. Error reporting must not depend on the same corrupt or
             // inaccessible state that brought us into the catch branch.
             pending = ReadDownload();
@@ -279,9 +334,10 @@ internal static class ReleaseInstaller
     private static void Finalize(Download pending)
     {
         string zip = Path.Combine(WorkDirectory, "release.zip");
-        if (pending.Release.Digest is { } digest)
+        if (pending.Release.Digest is not { Length: > 0 } digest)
+            throw new IOException("更新包缺少校验值，已拒绝安装。");
+        using (var stream = File.OpenRead(zip))
         {
-            using var stream = File.OpenRead(zip);
             string actual = "sha256:" + Convert.ToHexString(SHA256.HashData(stream));
             if (!actual.Equals(digest, StringComparison.OrdinalIgnoreCase)) throw new IOException("更新包校验失败，请重新下载。");
         }
@@ -294,13 +350,11 @@ internal static class ReleaseInstaller
                 ? Path.Combine(unpacked, "Yunzhao")
                 : Path.Combine(unpacked, "Atrium"); // older portable zips used this folder name
         ValidatePackage(root, pending.Release.Version);
-        // Prefer the package helper on install: the copy next to this Settings build may
-        // still be an older Update.ps1 that rejects Atrium.Settings-named installs.
+        // Keep the helper in the update cache only. Do not copy into the live install
+        // before the user agrees to restart; Restart already prefers cache/package.
         string helper = Path.Combine(root, "Update.ps1");
         if (File.Exists(helper))
         {
-            try { File.Copy(helper, Path.Combine(AppContext.BaseDirectory, "Update.ps1"), true); }
-            catch (IOException) { /* install folder may be read-only; Restart still prefers the package copy */ }
             try { File.Copy(helper, Path.Combine(CacheDirectory, "Update.ps1"), true); }
             catch (IOException) { }
         }
@@ -348,6 +402,7 @@ internal static class ReleaseInstaller
 
     internal static void Restart(Prepared ready, bool startCore)
     {
+        TryRepairInterruptedSwap();
         ValidatePackage(ready.Directory, Version.Parse(ready.Version));
         // Prefer Update.ps1 from the downloaded package so a rename-era install that still
         // has Atrium.Settings.exe can be replaced by a helper that accepts that layout.

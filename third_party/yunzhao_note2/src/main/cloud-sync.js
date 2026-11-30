@@ -1,7 +1,14 @@
 import { execFile } from 'node:child_process'
 import { watch } from 'node:fs'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { dirname, join } from 'node:path'
 import { app } from 'electron'
 
 import { getDb } from './db/db.js'
@@ -49,6 +56,23 @@ function sessionPath() {
   return join(process.env.LOCALAPPDATA || '', 'Yunzhao', 'session.bin')
 }
 
+/** Write then rename so a crash cannot leave a truncated session.bin. */
+function writeAtomic(filePath, data) {
+  mkdirSync(dirname(filePath), { recursive: true })
+  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(temporaryPath, data)
+  try {
+    renameSync(temporaryPath, filePath)
+  } catch {
+    try {
+      unlinkSync(filePath)
+    } catch {
+      // Destination may not exist yet on first write.
+    }
+    renameSync(temporaryPath, filePath)
+  }
+}
+
 async function readSession() {
   try {
     const plain = await unprotect(readFileSync(sessionPath()))
@@ -63,7 +87,7 @@ async function readSession() {
 
 async function writeSession(data) {
   const sealed = await protect(JSON.stringify(data))
-  writeFileSync(sessionPath(), sealed)
+  writeAtomic(sessionPath(), sealed)
 }
 
 // Every request carries a deadline: without one a blocked network left the calendar
@@ -131,38 +155,103 @@ function handoutPath(id) {
   return join(accountDir(id), 'handouts.json')
 }
 
+/**
+ * Returns {} when handouts.json is absent.
+ * Returns null when the file exists but is corrupt/unreadable — fail closed so
+ * callers do not PUT empty handouts and wipe the cloud copy.
+ */
 function readHandouts(id) {
+  const path = handoutPath(id)
+  if (!existsSync(path)) return {}
+  let raw
   try {
-    const data = JSON.parse(readFileSync(handoutPath(id), 'utf8'))
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+    raw = readFileSync(path, 'utf8')
   } catch {
+    return null
+  }
+  try {
+    const data = JSON.parse(raw)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('invalid handouts')
+    return data
+  } catch {
+    backupCorruptMap(path, raw)
     return null
   }
 }
 
-function readMap(id) {
+function backupCorruptMap(path, raw) {
   try {
-    return JSON.parse(readFileSync(mapPath(id), 'utf8'))
+    writeFileSync(`${path}.corrupt-${Date.now()}`, raw)
   } catch {
-    return {}
+    // Best-effort quarantine; sync still fails closed.
   }
+}
+
+/**
+ * Returns {} when the map file is absent (first sync may POST).
+ * Returns null when the file exists but is corrupt/unreadable — fail closed so
+ * callers do not silently POST a duplicate cloud item.
+ */
+function readMap(id) {
+  const path = mapPath(id)
+  if (!existsSync(path)) return {}
+  let raw
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+  try {
+    const data = JSON.parse(raw)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('invalid map')
+    return data
+  } catch {
+    backupCorruptMap(path, raw)
+    return null
+  }
+}
+
+function writeMap(id, data) {
+  writeAtomic(mapPath(id), JSON.stringify(data))
 }
 
 function welcomeOnly(notes) {
   return notes.length <= 1 && notes.every((note) => String(note.content || '').includes('欢迎使用 Yunzhao_note'))
 }
 
+/**
+ * Upsert rows by primary key without DELETE+INSERT.
+ * A replace-style insert deletes the old row first, which fires ON DELETE CASCADE and
+ * wipes note_tags / note_attachments / desktop_stickies / note_reminders (and
+ * template_tags for note_templates) even when the remote payload omits them.
+ */
 function replaceRows(db, table, rows) {
-  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name)
-  const insert = (row) => {
+  const info = db.prepare(`PRAGMA table_info(${table})`).all()
+  const columns = info.map((column) => column.name)
+  const pkCols = info
+    .filter((column) => column.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((column) => column.name)
+
+  const upsert = (row) => {
     const keys = columns.filter((key) => Object.prototype.hasOwnProperty.call(row, key))
     if (!keys.length) return
-    db.prepare(`INSERT OR REPLACE INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(
-      keys.map((key) => row[key])
-    )
+    const placeholders = keys.map(() => '?').join(',')
+    const values = keys.map((key) => row[key])
+    const hasPk = pkCols.length > 0 && pkCols.every((key) => keys.includes(key))
+    const updateKeys = keys.filter((key) => !pkCols.includes(key))
+    let sql
+    if (hasPk && updateKeys.length) {
+      sql = `INSERT INTO ${table} (${keys.join(',')}) VALUES (${placeholders}) ON CONFLICT(${pkCols.join(',')}) DO UPDATE SET ${updateKeys.map((key) => `${key}=excluded.${key}`).join(',')}`
+    } else if (hasPk) {
+      sql = `INSERT INTO ${table} (${keys.join(',')}) VALUES (${placeholders}) ON CONFLICT(${pkCols.join(',')}) DO NOTHING`
+    } else {
+      sql = `INSERT INTO ${table} (${keys.join(',')}) VALUES (${placeholders})`
+    }
+    db.prepare(sql).run(values)
   }
   const apply = db.transaction((items) => {
-    for (const row of items) insert(row)
+    for (const row of items) upsert(row)
   })
   apply(rows)
 }
@@ -181,6 +270,7 @@ async function syncNotes() {
     const notes = db.prepare('SELECT * FROM notes').all()
     const templates = db.prepare('SELECT * FROM note_templates').all()
     const map = readMap(session.id)
+    if (map == null) return
     let handouts = readHandouts(session.id)
     if (handouts == null || welcomeOnly(notes)) {
       const listed = await send(session, 'GET', '/items?kind=notes&limit=1')
@@ -189,19 +279,20 @@ async function syncNotes() {
         const row = Array.isArray(page?.items) ? page.items[0] : null
         const remote = Array.isArray(row?.payload?.notes) ? row.payload.notes : []
         const remoteHandouts = row?.payload?.handouts
-        if (handouts == null && remoteHandouts && typeof remoteHandouts === 'object') {
-          writeFileSync(handoutPath(session.id), JSON.stringify(remoteHandouts))
+        if (handouts == null && remoteHandouts && typeof remoteHandouts === 'object' && !Array.isArray(remoteHandouts)) {
+          writeAtomic(handoutPath(session.id), JSON.stringify(remoteHandouts))
           handouts = remoteHandouts
         }
         if (welcomeOnly(notes) && remote.length > notes.length) {
           replaceRows(db, 'notes', remote)
           if (Array.isArray(row.payload.templates)) replaceRows(db, 'note_templates', row.payload.templates)
-          if (row.id) writeFileSync(mapPath(session.id), JSON.stringify({ id: row.id }))
+          if (row.id) writeMap(session.id, { id: row.id })
           return
         }
       }
     }
-    if (!handouts) handouts = {}
+    // Corrupt local handouts must not fall open to {} and wipe the cloud copy.
+    if (handouts == null) return
     const payload = { _src: 'yunzhao_note2:notes', notes, templates, handouts }
     const response = map.id
       ? await send(session, 'PUT', `/items/${map.id}`, { payload })
@@ -209,7 +300,7 @@ async function syncNotes() {
     if (response.status !== 200 && response.status !== 201) return
     const saved = await response.json()
     const id = Number(saved?.id || map.id || 0)
-    if (id > 0) writeFileSync(mapPath(session.id), JSON.stringify({ id }))
+    if (id > 0) writeMap(session.id, { id })
   } catch {
     // The calendar keeps working from the local database when the server is unreachable.
   } finally {
@@ -224,7 +315,9 @@ export async function uploadCloudNow() {
   const notes = db.prepare('SELECT * FROM notes').all()
   const templates = db.prepare('SELECT * FROM note_templates').all()
   const map = readMap(session.id)
-  const handouts = readHandouts(session.id) || {}
+  if (map == null) return false
+  const handouts = readHandouts(session.id)
+  if (handouts == null) return false
   const payload = { _src: 'yunzhao_note2:notes', notes, templates, handouts }
   const response = map.id
     ? await send(session, 'PUT', `/items/${map.id}`, { payload })
@@ -232,7 +325,7 @@ export async function uploadCloudNow() {
   if (response.status !== 200 && response.status !== 201) return false
   const saved = await response.json()
   const id = Number(saved?.id || map.id || 0)
-  if (id > 0) writeFileSync(mapPath(session.id), JSON.stringify({ id }))
+  if (id > 0) writeMap(session.id, { id })
   return true
 }
 
@@ -262,9 +355,9 @@ export async function pullCloudNow({ force = false } = {}) {
     if (Array.isArray(row.payload.templates)) replaceRows(db, 'note_templates', row.payload.templates)
     replaced = true
   }
-  if (row?.payload?.handouts && typeof row.payload.handouts === 'object')
-    writeFileSync(handoutPath(session.id), JSON.stringify(row.payload.handouts))
-  if (row?.id) writeFileSync(mapPath(session.id), JSON.stringify({ id: row.id }))
+  if (row?.payload?.handouts && typeof row.payload.handouts === 'object' && !Array.isArray(row.payload.handouts))
+    writeAtomic(handoutPath(session.id), JSON.stringify(row.payload.handouts))
+  if (row?.id) writeMap(session.id, { id: row.id })
   try {
     unlinkSync(flag)
   } catch {
@@ -296,4 +389,15 @@ export function startCloudSync() {
   } catch {
     // Startup still uploads once.
   }
+}
+
+export const __test__ = {
+  replaceRows,
+  readMap,
+  readHandouts,
+  writeMap,
+  writeAtomic,
+  mapPath,
+  handoutPath,
+  sessionPath
 }

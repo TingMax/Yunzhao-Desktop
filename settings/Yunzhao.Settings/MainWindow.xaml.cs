@@ -48,15 +48,15 @@ public sealed partial class MainWindow : Window
         new("light", "阴影", 0, 100, 1, "%",
             s => s.Shadow * 100, (s, v) => s.Shadow = v / 100, true),
 
-        new("size", "高度", 32, 120, 1, "px",
+        new("size", "高度", 32, 160, 1, "px",
             s => s.Height, (s, v) => s.Height = v, false),
-        new("size", "圆角", 0, 80, 1, "px",
+        new("size", "圆角", 0, 200, 1, "px",
             s => s.CornerRadius, (s, v) => s.CornerRadius = v, false),
         new("dock", "图标大小", 16, 64, 1, "px",
             s => s.IconSize, (s, v) => s.IconSize = v, false),
-        new("width", "最大宽度", 300, 2400, 10, "px",
+        new("width", "最大宽度", 200, 4000, 10, "px",
             s => s.Width, (s, v) => s.Width = v, false),
-        new("dock", "底部间距", 0, 200, 1, "px",
+        new("dock", "底部间距", 0, 400, 1, "px",
             s => s.Margin, (s, v) => s.Margin = v, false),
         new("dock", "悬停放大", 100, 200, 5, "%",
             s => s.Magnify * 100, (s, v) => s.Magnify = v / 100, false),
@@ -165,6 +165,12 @@ public sealed partial class MainWindow : Window
             _coreProcess?.Dispose();
             _widgetWatcher?.Dispose();
             _settingsWatcher?.Dispose();
+            if (_dragGhost != null)
+            {
+                try { _dragGhost.Close(); } catch { /* already closing with the host */ }
+                _dragGhost = null;
+                _dragGhostTitle = null;
+            }
             StopDesignAnimations();
             _renderWorker?.Stop();
             _swatchWorker?.Stop();
@@ -179,7 +185,7 @@ public sealed partial class MainWindow : Window
                                           MainStart, MainTray, MainStatus, MainClock, MainAccount, PageSlot15, MainCalendar };
         _sides = new FrameworkElement?[] { SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, null, null, null, null,
                                            SideStart, SideTray, SideStatus, SideClock, null, null, null };
-        RootGrid.Loaded += (_, _) => { HideCalendarSettings(); HideIslandHost(); };
+        RootGrid.Loaded += (_, _) => { HideCalendarSettings(); HideIslandHost(); HideTeacherNavIfMissing(); };
         InitDisplays();
         LoupeSwitch.IsOn = true;
         BuildRows();
@@ -275,8 +281,7 @@ public sealed partial class MainWindow : Window
         PathText.Text = CoreClient.SettingsPath;
         StartupSwitch.IsEnabled = !CoreClient.Development;
         if (CoreClient.Development) ToolTipService.SetToolTip(StartupSwitch, "开发构建不修改 Windows 开机启动项。");
-        var v = typeof(MainWindow).Assembly.GetName().Version;
-        VersionText.Text = "版本 " + (v?.ToString(3) ?? "1.0.0");
+        VersionText.Text = "版本 " + ReleaseInstaller.ProductVersion().ToString(3);
         ShowStatus(false);
         // `--page widgets` (the widgets' menu): open on that page.
         var args = Environment.GetCommandLineArgs();
@@ -366,8 +371,13 @@ public sealed partial class MainWindow : Window
         if (_mains[index] == MainDisplays) RefreshDisplays();
         if (_mains[index] == MainAccount) RefreshAccount();
         if (_mains[index] == MainAbout) _ = CheckForUpdatesAsync();
-        HideIslandHost();
-        if (_mains[index] == MainStage) LoadIslandUi();
+        if (_mains[index] == MainCalendar && CalendarGallery.Children.Count == 0) BuildCalendarGallery();
+        if (_mains[index] == MainStage)
+        {
+            LoadIslandUi();
+            RefreshIsland();
+        }
+        else HideIslandHost();
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
         PageTitle.Text = PageTitles[index];
@@ -787,7 +797,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var state = await Task.Run(() => (Transfer: ReleaseInstaller.ReadTransferStatus(),
-                Ready: ReleaseInstaller.ReadPrepared(typeof(MainWindow).Assembly.GetName().Version!)));
+                Ready: ReleaseInstaller.ReadPrepared(ReleaseInstaller.ProductVersion())));
             if (_updatesClosed) return;
             _preparedRelease = state.Ready;
             _transferStatus = state.Transfer;
@@ -1008,12 +1018,23 @@ public sealed partial class MainWindow : Window
 
     private static string? TeacherRoot()
     {
+        // Installed layout: <install>/Teacher/backend/server.js beside Settings/
+        var installed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Teacher"));
+        if (File.Exists(Path.Combine(installed, "backend", "server.js"))) return installed;
+
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
             var server = Path.Combine(dir.FullName, "third_party", "teacher_works", "backend", "server.js");
             if (File.Exists(server)) return Path.GetDirectoryName(Path.GetDirectoryName(server));
         }
         return null;
+    }
+
+    private void HideTeacherNavIfMissing()
+    {
+        if (TeacherRoot() != null) return;
+        foreach (var item in Nav.Items.OfType<ListViewItem>().Where(i => i.Tag as string == TeacherPage.ToString()).ToList())
+            Nav.Items.Remove(item);
     }
 
     private static async Task<bool> TeacherHealthy()
@@ -1380,6 +1401,7 @@ public sealed partial class MainWindow : Window
             }
         }
         AccountStatus.Text = "上传时间较长，退出完成后会回到登录页";
+        SignOutButton.IsEnabled = true;
     }
 
     private void ShowMessage(InfoBarSeverity severity, string title, string message)
@@ -1551,9 +1573,14 @@ public sealed partial class MainWindow : Window
         DockSpeedSlider.SetValue(_current.CalendarDockMs);
         EdgeHideSwitch.IsOn = _current.CalendarEdgeHide;
         HideBannersSwitch.IsOn = _current.HideBanners;
-        // Global Win-key hooks are disabled in the core until conflict handling exists.
+        // Global Win-key hooks stay off until conflict handling exists. Keep the
+        // switches forced off in the UI, and mirror that on both snapshots so a
+        // file that still has true does not mark the page dirty on load. A later
+        // Save still writes false (the values already match).
         _current.WinKeyStart = false;
         _current.WinNumbers = false;
+        _saved.WinKeyStart = false;
+        _saved.WinNumbers = false;
         WinKeySwitch.IsOn = false;
         WinNumbersSwitch.IsOn = false;
         WinKeySwitch.IsEnabled = false;

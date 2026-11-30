@@ -760,39 +760,60 @@ function finishCompletionResult(value) {
   if (resolve) resolve(value)
 }
 
+function isProgressConflict(error) {
+  return /处理结果已被其他操作修改/.test(String(error?.message || ''))
+}
+
 /**
  * 主动补写或修改处理结果：不必先完成待办，做完多少就记多少。
  * 保存后立即改写这张卡片，列表不用整个重载。
+ * 冲突时保留本次输入并重新打开弹窗，避免只剩一句 toast。
  */
-async function openProgressEditor(note) {
+async function openProgressEditor(note, draftOverride = null) {
   if (!note?.id) return
-  if (resultDialogResolve) {
-    resultDialogResolve(null)
-    resultDialogResolve = null
-  }
-  progressDialogRequire.value = false
-  resultDialogNote.value = note
-  resultDialogVisible.value = true
-  const typed = await new Promise((resolve) => {
-    resultDialogResolve = resolve
-  })
-  if (typed === null || typed === undefined) return
-  const text = String(typed).trim()
-  if (text === String(note.progress ?? '').trim()) return
-  try {
-    const updated = await window.api.updateNote(
-      note.id,
-      { progress: text },
-      undefined,
-      undefined,
-      String(note.progress ?? '')
-    )
-    if (!updated) throw new Error('待办不存在或已被删除')
-    patchVisibleNote(updated, true)
-    showMessage('success', text ? '处理结果已保存' : '已清空处理结果')
-  } catch (error) {
-    console.error('[NoteList] 保存处理结果失败:', note.id, error)
-    showMessage('error', error.message || '保存处理结果失败，请重试')
+  let current = note
+  let draft = draftOverride
+  for (;;) {
+    if (resultDialogResolve) {
+      resultDialogResolve(null)
+      resultDialogResolve = null
+    }
+    progressDialogRequire.value = false
+    resultDialogNote.value = draft != null ? { ...current, progress: draft } : current
+    resultDialogVisible.value = true
+    const typed = await new Promise((resolve) => {
+      resultDialogResolve = resolve
+    })
+    if (typed === null || typed === undefined) return
+    const text = String(typed).trim()
+    if (text === String(current.progress ?? '').trim()) return
+    try {
+      const updated = await window.api.updateNote(
+        current.id,
+        { progress: text },
+        undefined,
+        undefined,
+        String(current.progress ?? '')
+      )
+      if (!updated) throw new Error('待办不存在或已被删除')
+      patchVisibleNote(updated, true)
+      showMessage('success', text ? '处理结果已保存' : '已清空处理结果')
+      return
+    } catch (error) {
+      console.error('[NoteList] 保存处理结果失败:', current.id, error)
+      showMessage('error', error.message || '保存处理结果失败，请重试')
+      if (!isProgressConflict(error)) return
+      try {
+        const latest = await window.api.getNote(current.id)
+        if (latest) {
+          current = latest
+          patchVisibleNote(latest, true)
+        }
+      } catch {
+        /* keep the note we already have and still reopen with the typed draft */
+      }
+      draft = text
+    }
   }
 }
 
@@ -1111,6 +1132,9 @@ const stopTagsChanged = window.api.onTagsChanged?.(() => {
 })
 
 onUnmounted(() => {
+  // A dialog still waiting for an answer must release its promise, or the status
+  // action / progress editor that opened it never settles after this view is gone.
+  finishCompletionResult(null)
   statusActions.dispose()
   pendingSortMode?.release()
   pendingSortMode = null

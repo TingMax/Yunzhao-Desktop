@@ -16,6 +16,15 @@ dist/
 .vs/
 .vscode/
 *.binlog
+*.pdb
+*.log
+*.sqlite
+*.zip
+site/releases/*.zip
+
+# Phone Desktop local tooling (also listed in that folder's .gitignore)
+/Phone Desktop/node_modules/
+/Phone Desktop/.expo/
 
 # Probe screenshots of the live desktop may contain personal content
 poc/results/**/*.png

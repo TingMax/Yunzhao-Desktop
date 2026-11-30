@@ -10,8 +10,8 @@ describe('note duration modes', () => {
     const calendarCreator = readSource('src/renderer/src/components/month/MonthNoteCreator.vue')
     const editor = readSource('src/renderer/src/components/note/NoteEditor.vue')
 
-    for (const label of ['仅当天', '指定天数']) expect(field).toContain(label)
-    expect(field).not.toContain('持续到完成')
+    for (const label of ['仅当天', '指定天数', '持续到完成']) expect(field).toContain(label)
+    expect(field).toContain('NOTE_DURATION_KINDS.UNTIL_COMPLETED')
     expect(field).toContain(':min="2"')
     for (const source of [listCreator, calendarCreator]) {
       expect(source).toContain('useNewNotePreferences()')
@@ -21,6 +21,7 @@ describe('note duration modes', () => {
     expect(listCreator).toContain('<NoteDurationField')
     expect(listCreator).toContain('visible')
     expect(editor).toMatch(/durationKind:\s*note\.duration_kind/)
+    expect(editor).toContain('NOTE_DURATION_KINDS.UNTIL_COMPLETED')
   })
 
   it('restores historical single-day moves with an independent shared automatic setting', () => {

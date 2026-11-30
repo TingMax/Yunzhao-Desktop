@@ -369,6 +369,7 @@ app.once('ready', async () => {
     )
     const purgeFailurePath = writeAttachment(purgeFailureRelativePath)
     insertAttachment(db, purgeFailureNoteId, purgeFailureRelativePath)
+    db.prepare('UPDATE notes SET is_deleted = 1 WHERE id = ?').run(purgeFailureNoteId)
     db.exec(`
       CREATE TRIGGER fail_note_purge
       BEFORE DELETE ON notes

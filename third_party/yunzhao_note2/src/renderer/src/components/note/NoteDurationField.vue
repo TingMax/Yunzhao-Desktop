@@ -14,18 +14,25 @@ const props = defineProps({
 const emit = defineEmits(['update:kind', 'update:days'])
 const durationOptions = Object.freeze([
   { label: '仅当天', value: NOTE_DURATION_KINDS.SINGLE_DAY },
-  { label: '指定天数', value: NOTE_DURATION_KINDS.FIXED_DAYS }
+  { label: '指定天数', value: NOTE_DURATION_KINDS.FIXED_DAYS },
+  { label: '持续到完成', value: NOTE_DURATION_KINDS.UNTIL_COMPLETED }
 ])
 const selectedKind = computed(() =>
   props.kind === NOTE_DURATION_KINDS.FIXED_DAYS
     ? NOTE_DURATION_KINDS.FIXED_DAYS
-    : NOTE_DURATION_KINDS.SINGLE_DAY
+    : props.kind === NOTE_DURATION_KINDS.UNTIL_COMPLETED
+      ? NOTE_DURATION_KINDS.UNTIL_COMPLETED
+      : NOTE_DURATION_KINDS.SINGLE_DAY
 )
-const helpText = computed(() =>
-  selectedKind.value === NOTE_DURATION_KINDS.FIXED_DAYS
-    ? '在日历中连续显示指定天数，不改变待办完成状态。'
-    : '只在生效当天显示。'
-)
+const helpText = computed(() => {
+  if (selectedKind.value === NOTE_DURATION_KINDS.FIXED_DAYS) {
+    return '在日历中连续显示指定天数，不改变待办完成状态。'
+  }
+  if (selectedKind.value === NOTE_DURATION_KINDS.UNTIL_COMPLETED) {
+    return '从生效日起连续显示，直到标记完成。'
+  }
+  return '只在生效当天显示。'
+})
 
 function updateKind(kind) {
   emit('update:kind', kind)

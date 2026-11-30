@@ -138,7 +138,6 @@ settings/Yunzhao.Settings/
 | `tools/build.ps1` | 构建核心 + 设置，输出到 `dist/Yunzhao/` |
 | `tools/Update.ps1` | 安装更新的辅助脚本（带进度窗口） |
 | `tools/Uninstall.ps1` | 卸载 |
-| `tools/yunzhao.wxs` | MSI 安装包定义（WiX） |
 | `site/` | 官网与更新清单 `latest.json` |
 
 构建命令：

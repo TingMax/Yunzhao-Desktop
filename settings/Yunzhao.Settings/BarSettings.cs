@@ -128,6 +128,8 @@ internal sealed class BarSettings
     {
         var copy = (BarSettings)MemberwiseClone();
         copy.Pins = Pins == null ? null : new List<PinnedApp>(Pins);
+        copy.FolderStacks = new List<string>(FolderStacks);
+        copy.FolderStackFiles = new List<string>(FolderStackFiles);
         return copy;
     }
 
@@ -136,7 +138,7 @@ internal sealed class BarSettings
         var o = new JsonObject
         {
             ["version"] = 2,
-            ["preset"] = Preset,
+            ["preset"] = Preset is "liquid" or "frosted" ? Preset : "custom",
             ["transparency"] = Transparency,
             ["cornerRadius"] = CornerRadius,
             ["blur"] = Blur,
@@ -234,6 +236,9 @@ internal sealed class BarSettings
         var f = fallback;
         double Num(string k, double d) => o?[k] is JsonValue v && v.TryGetValue(out double x) && double.IsFinite(x) ? x : d;
         s.Preset = o?["preset"] is JsonValue p && p.TryGetValue(out string? ps) && ps != null ? ps : f.Preset;
+        // Match native Clamp: anything other than liquid/frosted/custom becomes custom
+        // (offline file writes go through ToJson without the core's Clamp).
+        if (s.Preset is not ("liquid" or "frosted" or "custom")) s.Preset = "custom";
         s.Transparency = Math.Clamp(Num("transparency", f.Transparency), 0, 1);
         s.CornerRadius = Math.Clamp(Num("cornerRadius", f.CornerRadius), 0, 200);
         s.Blur = Math.Clamp(Num("blur", f.Blur), 0, 1);

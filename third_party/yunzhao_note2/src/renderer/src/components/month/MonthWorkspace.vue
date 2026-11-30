@@ -464,39 +464,60 @@ function finishCompletionResult(value) {
   if (resolve) resolve(value)
 }
 
+function isProgressConflict(error) {
+  return /处理结果已被其他操作修改/.test(String(error?.message || ''))
+}
+
 /**
  * 主动补写或修改处理结果：不必先完成待办，做完多少就记多少。
  * 保存走 updateNote，日历横条和卡片会像其他修改一样立刻跟上。
+ * 冲突时保留本次输入并重新打开弹窗，避免只剩一句 toast。
  */
-async function editNoteProgress(note) {
+async function editNoteProgress(note, draftOverride = null) {
   if (!note?.id || note.preview_kind === 'recurrence') return
-  if (resultDialogResolve) {
-    resultDialogResolve(null)
-    resultDialogResolve = null
-  }
-  progressDialogRequire.value = false
-  resultDialogNote.value = note
-  resultDialogVisible.value = true
-  const typed = await new Promise((resolve) => {
-    resultDialogResolve = resolve
-  })
-  if (typed === null || typed === undefined) return
-  const text = String(typed).trim()
-  if (text === String(note.progress ?? '').trim()) return
-  try {
-    const updated = await window.api.updateNote(
-      note.id,
-      { progress: text },
-      undefined,
-      undefined,
-      String(note.progress ?? '')
-    )
-    if (!updated) throw new Error('待办不存在或已被删除')
-    calendarModel.patchNote(updated)
-    showMessage('success', text ? '处理结果已保存' : '已清空处理结果')
-  } catch (error) {
-    console.error('[MonthWorkspace] 保存处理结果失败:', note.id, error)
-    showMessage('error', error.message || '保存处理结果失败，请重试')
+  let current = note
+  let draft = draftOverride
+  for (;;) {
+    if (resultDialogResolve) {
+      resultDialogResolve(null)
+      resultDialogResolve = null
+    }
+    progressDialogRequire.value = false
+    resultDialogNote.value = draft != null ? { ...current, progress: draft } : current
+    resultDialogVisible.value = true
+    const typed = await new Promise((resolve) => {
+      resultDialogResolve = resolve
+    })
+    if (typed === null || typed === undefined) return
+    const text = String(typed).trim()
+    if (text === String(current.progress ?? '').trim()) return
+    try {
+      const updated = await window.api.updateNote(
+        current.id,
+        { progress: text },
+        undefined,
+        undefined,
+        String(current.progress ?? '')
+      )
+      if (!updated) throw new Error('待办不存在或已被删除')
+      calendarModel.patchNote(updated)
+      showMessage('success', text ? '处理结果已保存' : '已清空处理结果')
+      return
+    } catch (error) {
+      console.error('[MonthWorkspace] 保存处理结果失败:', current.id, error)
+      showMessage('error', error.message || '保存处理结果失败，请重试')
+      if (!isProgressConflict(error)) return
+      try {
+        const latest = await window.api.getNote(current.id)
+        if (latest) {
+          current = latest
+          calendarModel.patchNote(latest)
+        }
+      } catch {
+        /* keep the note we already have and still reopen with the typed draft */
+      }
+      draft = text
+    }
   }
 }
 
@@ -677,11 +698,13 @@ function onTimetableFocus(dateKey) {
 let yunzhaoAsk = 0
 let stopYunzhaoCreator = null
 let stopYunzhaoUi = null
+let stopYunzhaoDayCreate = null
+let stopYunzhaoDayEdit = null
 
 onMounted(() => {
   window.addEventListener('yunzhao-new-note', onYunzhaoNewNote)
-  window.api.onYunzhaoDayCreate?.((dateKey) => openHostedCreator(dateKey))
-  window.api.onYunzhaoDayEdit?.((id) => {
+  stopYunzhaoDayCreate = window.api.onYunzhaoDayCreate?.((dateKey) => openHostedCreator(dateKey))
+  stopYunzhaoDayEdit = window.api.onYunzhaoDayEdit?.((id) => {
     if (id) void openEditor({ id })
   })
   stopYunzhaoUi = window.api.onYunzhaoUiSetting?.((change) => applyHostedCalendarUi(change))
@@ -930,6 +953,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('yunzhao-new-note', onYunzhaoNewNote)
   stopYunzhaoCreator?.()
   stopYunzhaoUi?.()
+  stopYunzhaoDayCreate?.()
+  stopYunzhaoDayEdit?.()
   stopNewNoteShortcut?.()
   // A dialog still waiting for an answer must release its promise, or the status
   // action that opened it never settles.

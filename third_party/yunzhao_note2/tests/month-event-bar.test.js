@@ -23,4 +23,13 @@ describe('月历便签横条完成态', () => {
     expect(source).toContain(':aria-label="fullTitle"')
     expect(source).not.toMatch(/已完成[：·]/)
   })
+
+  it('完成态进度文字使用完成语义色', () => {
+    const source = readFileSync(MONTH_EVENT_BAR_PATH, 'utf8')
+
+    expect(source).toContain(":class=\"{ 'is-done': note.status === 'completed' }\"")
+    expect(source).toContain('.month-event-bar__progress.is-done')
+    expect(source).toContain('color: var(--ui-status-completed);')
+  })
 })
+

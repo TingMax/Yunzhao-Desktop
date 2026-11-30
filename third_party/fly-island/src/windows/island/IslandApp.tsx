@@ -15,6 +15,7 @@ import { getUpdateState } from "../../features/updater/updaterController";
 import { readLaunchAtStartup } from "../settings/api";
 import { useDocumentTheme } from "../../features/appearance/useDocumentTheme";
 import { resolveSchemeColors } from "../../features/appearance/theme";
+import { useClipboardHistory } from "../../features/clipboard/useClipboardHistory";
 import { IslandShell } from "./IslandShell";
 import { useMediaState } from "../../features/media/useMediaState";
 import type { TodoItem } from "../../features/todos/types";
@@ -35,6 +36,7 @@ import { useIslandNavigation } from "./useIslandNavigation";
 import { useVaultSession } from "../../features/vault/useVaultSession";
 import { useIslandTodos } from "./useIslandTodos";
 import { useIslandTucking } from "./useIslandTucking";
+import { useIslandShelf } from "./useIslandShelf";
 import { useIslandHover } from "./useIslandHover";
 import { useIdleUpdateInstall } from "../../features/updater/useIdleUpdateInstall";
 import { useIslandTranslation } from "./useIslandTranslation";
@@ -56,7 +58,7 @@ const NO_TODOS: TodoItem[] = [];
 export function IslandApp() {
   const t = useTranslation();
   const navigation = useIslandNavigation();
-  const { mode, isTucked, page, setPage, collapseIsland, tuckIsland, revealIsland, minimizeToEdge, openIslandPage } = navigation;
+  const { mode, isTucked, page, setPage, collapseIsland, tuckIsland, revealIsland, minimizeToEdge, openIslandPage, toggleClipboardHistory } = navigation;
   useVaultSession();
   const [settings, setSettings] = useIslandSettings();
   const [launchAtStartup, setLaunchAtStartup] = useState(false);
@@ -111,27 +113,27 @@ export function IslandApp() {
   const media = useMediaState(settings.musicEnabled, mode === "collapsed");
   const { agentStatus, agentSessions, listedAgentSessions, activeAgentSessionCount, unseenAgentSessions, agentRemoval, agentSession, agentUsages, alertUsages } =
     useIslandAgents(settings);
-  const quotaAlert = useQuotaAlert(alertUsages, 0, {
+  const quotaAlert = useQuotaAlert(alertUsages, settings.agentStatusEnabled ? settings.agentQuotaAlertPercent : 0, {
     quiet: game.quiet,
     canPopUp: !game.quiet && mode === "collapsed" && !isTucked,
   });
-  const { todos, activeTodoId, timer, todoPageMode, todoListHeight } = useIslandTodos({
-    settings: { ...settings, todoEnabled: false },
+  const { todos, activeTodoId, activeTodoIds, timer, timers, todoPageMode, todoListHeight, notebookProps } = useIslandTodos({
+    settings,
     navigation,
     quiet: game.quiet,
   });
 
   const songPlaying = settings.musicEnabled && media.mediaState.playbackStatus === "playing" && Boolean(media.mediaState.title);
   const cover = settings.collapsedShowCover && songPlaying ? media.mediaState.thumbnail : null;
-  const { collapsedTaskTitle, collapsedTodoCount, collapsedItem, collapsedIslandWidth, todoRotation } =
+  const { collapsedTaskTitle, collapsedTodoCount, collapsedItem, collapsedIslandWidth, todoRotation, collapsedTimer } =
     useCollapsedTodo(
-      NO_TODOS,
-      null,
-      { ...settings, todoEnabled: false, showIdleTodoCount: false },
+      settings.todoEnabled ? todos : NO_TODOS,
+      settings.todoEnabled ? activeTodoId : null,
+      settings.todoEnabled ? settings : { ...settings, showIdleTodoCount: false },
       mode !== "collapsed" || isTucked || !settings.showCollapsedText || hasMessagePreview,
-      null,
-      { lyricsPlaying: songPlaying, coverWanted: Boolean(cover), timer: null,
-        activeIds: [], timers: [] },
+      agentSession?.title ?? null,
+      { lyricsPlaying: songPlaying, coverWanted: Boolean(cover), timer: settings.todoEnabled ? timer : null,
+        activeIds: settings.todoEnabled ? activeTodoIds : [], timers: settings.todoEnabled ? timers : [] },
     );
   // The cover goes with the lyric line: when something ranked above lyrics is shown, it goes too.
   const collapsedCover = collapsedItem === "lyrics" ? cover : null;
@@ -146,8 +148,12 @@ export function IslandApp() {
 
   const { messageSource, setMessageSource, openMessages } = useMessageView(qqMail.closeReader, openIslandPage);
 
+  const clipboard = useClipboardHistory(toggleClipboardHistory);
+  const { clipboardHistory } = clipboard;
+
   const { features, openEnabledPage } = useIslandFeatures({
     settings,
+    clipboardEnabled: clipboardHistory.settings.enabled,
     qqEnabled: qqNotifications.snapshot.enabled,
     wechatEnabled: wechatReminders.snapshot.enabled,
     wecomEnabled: wecomReminders.snapshot.enabled,
@@ -168,6 +174,7 @@ export function IslandApp() {
     openIslandPage,
     collapseIsland,
   });
+  const { fileShelf, isShelfDropping } = useIslandShelf(settings, navigation);
   const pickerOpen = useIslandPickerOpen();
   const expandedIslandHeight = Math.max(pickerOpen && page === "todo" ? TODO_DATE_PICKER_EXPANDED_ISLAND_HEIGHT : 0, getExpandedIslandHeight({
     page,
@@ -185,7 +192,7 @@ export function IslandApp() {
     agentUsageLines: settings.agentShowUsage ? usageLineCount(agentUsages) : 0,
     agentAlertRowHeight: agentCardHeight,
     settingsContentHeight,
-    shelfItems: 0,
+    shelfItems: fileShelf.items.length,
   }));
   const scheme = useDocumentTheme(settings);
   const colors = useMemo(() => resolveSchemeColors(settings, scheme), [settings, scheme]);
@@ -220,7 +227,12 @@ export function IslandApp() {
     openEnabledPage,
   });
 
-  useIslandKeyboard(false, "", () => {}, collapseIsland);
+  useIslandKeyboard(
+    clipboardHistory.settings.enabled && clipboardHistory.settings.shortcutEnabled,
+    clipboardHistory.settings.shortcut,
+    toggleClipboardHistory,
+    collapseIsland,
+  );
 
   const { openTranslator } = useIslandTranslation(
     settings.translationEnabled,
@@ -254,7 +266,7 @@ export function IslandApp() {
         showCollapsedText={settings.showCollapsedText}
         collapsedTaskTitle={collapsedTaskTitle}
         todoRotation={todoRotation}
-        todoTimer={null}
+        todoTimer={settings.todoEnabled ? collapsedTimer : null}
         collapsedTodoCount={collapsedTodoCount}
         collapsedItem={collapsedItem}
         collapsedLayout={settings.collapsedLayout}
@@ -269,7 +281,7 @@ export function IslandApp() {
         agentVisualState={agentVisualState}
         agentStatusLabel={agentStatusLabel}
         features={features}
-        shelfCount={null}
+        shelfCount={settings.shelfEnabled && settings.shelfShowCount ? fileShelf.items.length : null}
         quotaAlert={quotaAlert}
         onOpenPage={openEnabledPage}
         onWindowDragStart={startIslandDrag}
@@ -302,12 +314,16 @@ export function IslandApp() {
           messageSource={messageSource}
           openMessages={openMessages}
           media={media}
+          clipboard={clipboard}
           agentSessions={listedAgentSessions}
           unseenAgentSessions={unseenAgentSessions}
           agentRemoval={agentRemoval}
           alertedSession={alertedSession}
           agentApprovals={agentApprovals}
           agentUsages={agentUsages}
+          fileShelf={fileShelf}
+          isShelfDropping={isShelfDropping}
+          notebookProps={notebookProps}
         />
       </IslandShell>
     </main>

@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Yunzhao.Settings;
 
 // Official packages are published at yunzhao-desktop.com/releases/latest.json.
-internal sealed record ReleaseInfo(Version Version, string Tag, Uri Page, Uri? Download, string? Digest = null, string? AssetUrl = null)
+internal sealed record ReleaseInfo(Version Version, string Tag, Uri Page, Uri? Download, string? Digest = null)
 {
     // Login already reaches this host. Prefer a direct connection: a system proxy
     // that points at a closed local port makes HttpClient fail before it leaves.
@@ -87,8 +87,18 @@ internal sealed record ReleaseInfo(Version Version, string Tag, Uri Page, Uri? D
 
     internal static ReleaseInfo? FromManifest(JsonElement manifest)
     {
-        // Official packages only: main channel, the versioned zip, and this host.
+        // Official packages only: channel must be main (same rule as GitHub
+        // target_commitish=main — never accept a dev-branch package).
         if (!manifest.TryGetProperty("channel", out var channel) || channel.GetString() != "main") return null;
+        // Optional commit pin: when present it must look like a git object name.
+        if (manifest.TryGetProperty("commit", out var commitNode))
+        {
+            if (commitNode.ValueKind != JsonValueKind.String) return null;
+            string? commit = commitNode.GetString();
+            if (commit is not { Length: >= 7 and <= 40 }) return null;
+            for (int i = 0; i < commit.Length; i++)
+                if (!Uri.IsHexDigit(commit[i])) return null;
+        }
         string number = manifest.GetProperty("version").GetString() ?? "";
         if (!Version.TryParse(number, out var version)) throw new JsonException("Invalid release version.");
         version = new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
@@ -100,9 +110,22 @@ internal sealed record ReleaseInfo(Version Version, string Tag, Uri Page, Uri? D
             ? given : "v" + number;
         string pageText = manifest.TryGetProperty("page", out var pageValue) && pageValue.GetString() is { Length: > 0 } page
             ? page : "https://yunzhao-desktop.com/";
-        string? digest = manifest.TryGetProperty("digest", out var hash) && hash.ValueKind == JsonValueKind.String
-            ? hash.GetString() : null;
+        // Digest is mandatory: a package without a verifiable sha256 is not an official update.
+        if (!manifest.TryGetProperty("digest", out var hash) || hash.ValueKind != JsonValueKind.String)
+            return null;
+        string? digest = hash.GetString();
+        if (!IsSha256Digest(digest)) return null;
         return new ReleaseInfo(version, tag, new Uri(pageText), download, digest);
+    }
+
+    // Official manifests use "sha256:" plus 64 lowercase/uppercase hex digits.
+    private static bool IsSha256Digest(string? digest)
+    {
+        if (digest is not { Length: 71 } || !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            return false;
+        for (int i = 7; i < digest.Length; i++)
+            if (!Uri.IsHexDigit(digest[i])) return false;
+        return true;
     }
 
     internal Uri ResolveFile()

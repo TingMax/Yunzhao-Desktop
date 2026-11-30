@@ -1,22 +1,18 @@
 ﻿# Launched only after the user chooses to restart. Runs outside the install folder.
+# -RecoverOnly finishes or rolls back an interrupted install↔backup swap recorded in state.json.
 param(
-    [Parameter(Mandatory)][string]$InstallDirectory,
-    [Parameter(Mandatory)][string]$PackageDirectory,
+    [string]$InstallDirectory,
+    [string]$PackageDirectory,
     [Parameter(Mandatory)][string]$StatePath,
-    [Parameter(Mandatory)][int]$WaitForProcessId,
+    [int]$WaitForProcessId = 0,
     [ValidateSet('0', '1')][string]$StartCore = '1',
-    [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 20
+    [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 20,
+    [switch]$RecoverOnly
 )
 $ErrorActionPreference = 'Stop'
-$install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
-$package = [IO.Path]::GetFullPath($PackageDirectory).TrimEnd('\')
 $StatePath = [IO.Path]::GetFullPath($StatePath)
 $cache = Split-Path -Parent $StatePath
-$parent = Split-Path -Parent $install
-$name = Split-Path -Leaf $install
-$suffix = [Guid]::NewGuid().ToString('N')
-$incoming = Join-Path $parent "$name.update-$suffix"
-$backup = Join-Path $parent "$name.previous-$suffix"
+$journal = Join-Path $cache 'state.json'
 $result = Join-Path $cache 'result.json'
 $coreStopped = $false
 $swapped = $false
@@ -26,11 +22,109 @@ $started = New-Object 'System.Collections.Generic.List[System.Diagnostics.Proces
 # Never the install folder: what starts there would hold it, and the next update could not replace it.
 $workingDirectory = [Environment]::GetFolderPath('UserProfile')
 
+# Filled for a normal install; RecoverOnly loads paths from the journal instead.
+$install = $null
+$package = $null
+$parent = $null
+$name = $null
+$suffix = $null
+$incoming = $null
+$backup = $null
+if (!$RecoverOnly) {
+    if (!$InstallDirectory -or !$PackageDirectory) { throw '更新参数不完整。' }
+    $install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
+    $package = [IO.Path]::GetFullPath($PackageDirectory).TrimEnd('\')
+    $parent = Split-Path -Parent $install
+    $name = Split-Path -Leaf $install
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $incoming = Join-Path $parent "$name.update-$suffix"
+    $backup = Join-Path $parent "$name.previous-$suffix"
+}
+
 function Assert-TemporaryPath([string]$Path) {
     $absolute = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    if ((Split-Path -Parent $absolute) -ne $parent -or
-        ((Split-Path -Leaf $absolute) -ne "$name.update-$suffix" -and
-         (Split-Path -Leaf $absolute) -ne "$name.previous-$suffix")) { throw '更新临时目录无效。' }
+    $leaf = Split-Path -Leaf $absolute
+    if ((Split-Path -Parent $absolute) -ne $parent) { throw '更新临时目录无效。' }
+    if ($leaf -eq "$name.update-$suffix" -or $leaf -eq "$name.previous-$suffix") { return }
+    # Journal recovery reuses the Guid baked into the interrupted temp folder name.
+    if ($leaf -match ('^' + [regex]::Escape($name) + '\.(update|previous)-[0-9a-f]{32}$')) { return }
+    throw '更新临时目录无效。'
+}
+
+function Write-Journal([string]$Phase) {
+    $temporary = $journal + '.tmp'
+    @{
+        phase = $Phase
+        install = $install
+        backup = $backup
+        incoming = $incoming
+        startCore = $StartCore
+    } | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $journal -Force
+}
+
+function Clear-Journal {
+    if (Test-Path -LiteralPath $journal) {
+        try { Remove-Item -LiteralPath $journal -Force } catch { }
+    }
+}
+
+# If a previous run died between moving install↔backup and confirming the new build,
+# restore the backup (or finish moving incoming into install when backup is gone).
+function Repair-InterruptedSwap {
+    if (!(Test-Path -LiteralPath $journal)) { return $false }
+    $entry = $null
+    try { $entry = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json } catch {
+        Clear-Journal
+        return $false
+    }
+    if (!$entry -or !$entry.install -or !$entry.backup) { Clear-Journal; return $false }
+    $script:install = [IO.Path]::GetFullPath([string]$entry.install).TrimEnd('\')
+    $script:backup = [IO.Path]::GetFullPath([string]$entry.backup).TrimEnd('\')
+    $script:incoming = if ($entry.incoming) { [IO.Path]::GetFullPath([string]$entry.incoming).TrimEnd('\') } else { $null }
+    $script:parent = Split-Path -Parent $script:install
+    $script:name = Split-Path -Leaf $script:install
+    $script:suffix = if ($script:backup -match '\.previous-([0-9a-f]{32})$') { $Matches[1] } else { 'recovered' }
+    if ($entry.startCore -eq '0' -or $entry.startCore -eq '1') { $script:StartCore = [string]$entry.startCore }
+    $backupCore = Get-CoreExe $script:backup
+    $installCore = Get-CoreExe $script:install
+    $incomingCore = if ($script:incoming) { Get-CoreExe $script:incoming } else { $null }
+    try {
+        # Prefer rolling back to the pre-update tree whenever it is still intact.
+        if ($backupCore) {
+            if ($installCore -or (Test-Path -LiteralPath $script:install)) {
+                if ($script:incoming -and !(Test-Path -LiteralPath $script:incoming)) {
+                    New-Item -ItemType Directory -Path $script:incoming -Force | Out-Null
+                }
+                if ($script:incoming) {
+                    try { Move-Tree $script:install $script:incoming -Keep } catch { }
+                }
+            }
+            Move-Tree $script:backup $script:install
+            $script:restored = $true
+        }
+        elseif ($incomingCore -and !$installCore) {
+            # Swap died after backup was removed/merged; finish placing the new tree.
+            Move-Tree $script:incoming $script:install
+            $script:swapped = $true
+            $script:confirmed = $true
+        }
+        else {
+            # Nothing actionable; drop a stale journal so the next update can proceed.
+            Clear-Journal
+            return $false
+        }
+    } catch {
+        Write-Result ("上次更新中断，自动恢复失败：$($_.Exception.Message)")
+        return $true
+    }
+    Clear-Journal
+    if ($script:confirmed) {
+        Write-Result ''
+    } else {
+        Write-Result '上次更新中断，已恢复到更新前的版本。'
+    }
+    return $true
 }
 
 # Current installs may still use Atrium.Settings.exe from before the rename.
@@ -380,7 +474,11 @@ function Test-SameFile([string]$Left, [string]$Right) {
 }
 
 function Get-FileHolders([string]$Path) {
-    # Restart Manager can wait forever for an answer from the process holding the file.
+    # Intentionally empty: Windows Restart Manager (RmStartSession / RmGetList) can
+    # hang forever waiting for a holder to answer, which blocked updates. The move
+    # failure message therefore omits 「占用程序：…」 and just asks the user to close
+    # whatever is using the file. $Path is kept for a future non-blocking probe.
+    $null = $Path
     return ''
 }
 
@@ -505,6 +603,15 @@ function Write-Result([string]$ErrorText) {
 }
 
 try {
+    # Resume an interrupted install↔backup swap before starting a new update.
+    if (Repair-InterruptedSwap) {
+        if ($RecoverOnly) { return }
+        # A recovered tree is left running below in finally when not confirmed.
+        if ($confirmed) { return }
+        throw '上次更新中断，已恢复到更新前的版本。请重新安装更新。'
+    }
+    if ($RecoverOnly) { return }
+
     if (!$parent -or !$name -or $install -eq [IO.Path]::GetPathRoot($install).TrimEnd('\') -or
         !$package.StartsWith($cache + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '更新目录无效。' }
     Assert-TemporaryPath $incoming
@@ -551,8 +658,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $install 'development.txt') -Destination $incoming -Force
     }
     Set-Progress 72 '正在关闭 Yunzhao…'
-    $settingsProcess = Get-Process -Id $WaitForProcessId -ErrorAction SilentlyContinue
-    if ($settingsProcess -and !$settingsProcess.WaitForExit(30000)) { throw '设置中心尚未退出，更新未安装。' }
+    if ($WaitForProcessId -gt 0) {
+        $settingsProcess = Get-Process -Id $WaitForProcessId -ErrorAction SilentlyContinue
+        if ($settingsProcess -and !$settingsProcess.WaitForExit(30000)) { throw '设置中心尚未退出，更新未安装。' }
+    }
     $quit = Start-Process -FilePath $installCore -ArgumentList '--exit' -WindowStyle Hidden -PassThru
     try {
         if (!$quit.WaitForExit(15000) -or $quit.ExitCode -ne 0) { throw 'Yunzhao 尚未正常退出，更新未安装。' }
@@ -562,11 +671,14 @@ try {
     Set-Progress 80 '正在替换程序文件…'
     Assert-TemporaryPath $backup
     Assert-TemporaryPath $incoming
+    # Persist the swap intent before touching the live tree so a crash can roll back.
+    Write-Journal 'swap'
     # The folder itself stays (an app may be in it); what is in it is replaced.
     try { Move-Tree $install $backup -Keep -KeepIdentical }
     catch {
         Move-Tree $backup $install
         $restored = $true
+        Clear-Journal
         throw
     }
     try { Move-Tree $incoming $install -KeepIdentical }
@@ -574,9 +686,11 @@ try {
         Move-Tree $install $incoming -Keep
         Move-Tree $backup $install
         $restored = $true
+        Clear-Journal
         throw
     }
     $swapped = $true
+    Write-Journal 'verify'
     Set-Progress 90 '正在启动新版…'
     if ($StartCore -eq '1') { Start-Verified (Join-Path $install 'Yunzhao.exe') 'Core' '' }
     Set-Progress 95 '正在检查新版…'
@@ -589,6 +703,7 @@ try {
     Set-Progress 100 '更新完成'
     Start-Sleep -Milliseconds 400
     $confirmed = $true
+    Clear-Journal
     Remove-Item -LiteralPath $StatePath -Force
     Write-Result ''
 } catch {
@@ -603,8 +718,10 @@ try {
             Assert-TemporaryPath $backup
             Move-Tree $backup $install
             $restored = $true
+            Clear-Journal
         } catch { $failure += " 恢复旧包未完成：$($_.Exception.Message)；恢复副本保留在 $backup。" }
     }
+    elseif ($restored) { Clear-Journal }
     Write-Result $failure
     # The progress window shows the failure; the settings window reads result.json
     # when it reopens and displays the same text, so no blocking dialog here.
@@ -612,34 +729,40 @@ try {
     Start-Sleep -Seconds 3
 } finally {
     Close-UpdateWindow
-    # Never delete an unconfirmed recovery point, even when rollback itself failed.
-    $cleanup = @($incoming)
-    if ($confirmed) { $cleanup += $backup }
-    foreach ($temporary in $cleanup) {
-        Assert-TemporaryPath $temporary
-        if (Test-Path -LiteralPath $temporary) {
-            try { Remove-Item -LiteralPath $temporary -Recurse -Force } catch { Write-Warning $_.Exception.Message }
+    if ($install -and $parent -and $name) {
+        # Never delete an unconfirmed recovery point, even when rollback itself failed.
+        $cleanup = @()
+        if ($incoming) { $cleanup += $incoming }
+        if ($confirmed -and $backup) { $cleanup += $backup }
+        foreach ($temporary in $cleanup) {
+            try {
+                Assert-TemporaryPath $temporary
+                if (Test-Path -LiteralPath $temporary) {
+                    Remove-Item -LiteralPath $temporary -Recurse -Force
+                }
+            } catch { Write-Warning $_.Exception.Message }
         }
-    }
-    if (!$confirmed -and (!$swapped -or $restored)) {
-        $core = Get-CoreExe $install
-        $settings = Get-SettingsExe $install
-        if ($coreStopped -and $StartCore -eq '1' -and $core) {
-            Start-Process -FilePath $core -WorkingDirectory $workingDirectory -WindowStyle Hidden
+        if (!$confirmed -and (!$swapped -or $restored)) {
+            $core = Get-CoreExe $install
+            $settings = Get-SettingsExe $install
+            # RecoverOnly and mid-flight failures should bring the previous build back up.
+            if (($coreStopped -or $RecoverOnly -or $restored) -and $StartCore -eq '1' -and $core) {
+                Start-Process -FilePath $core -WorkingDirectory $workingDirectory -WindowStyle Hidden
+            }
+            if ($settings -and ($coreStopped -or $RecoverOnly -or $restored)) {
+                Start-Process -FilePath $settings -ArgumentList '--page about' -WorkingDirectory $workingDirectory -WindowStyle Hidden
+            }
         }
-        if ($settings) {
-            Start-Process -FilePath $settings -ArgumentList '--page about' -WorkingDirectory $workingDirectory -WindowStyle Hidden
-        }
-    }
-    # Clean the staged package once the new version is confirmed.
-    if ($confirmed) {
-        $work = $package
-        while ($work.StartsWith($cache + '\', [StringComparison]::OrdinalIgnoreCase) -and (Split-Path -Parent $work) -ne $cache) {
-            $work = Split-Path -Parent $work
-        }
-        $absoluteWork = [IO.Path]::GetFullPath($work)
-        if ((Split-Path -Parent $absoluteWork) -eq $cache -and (Split-Path -Leaf $absoluteWork) -match '^package-(background|[0-9a-f]{32})$') {
-            try { Remove-Item -LiteralPath $absoluteWork -Recurse -Force } catch { Write-Warning $_.Exception.Message }
+        # Clean the staged package once the new version is confirmed.
+        if ($confirmed -and $package) {
+            $work = $package
+            while ($work.StartsWith($cache + '\', [StringComparison]::OrdinalIgnoreCase) -and (Split-Path -Parent $work) -ne $cache) {
+                $work = Split-Path -Parent $work
+            }
+            $absoluteWork = [IO.Path]::GetFullPath($work)
+            if ((Split-Path -Parent $absoluteWork) -eq $cache -and (Split-Path -Leaf $absoluteWork) -match '^package-(background|[0-9a-f]{32})$') {
+                try { Remove-Item -LiteralPath $absoluteWork -Recurse -Force } catch { Write-Warning $_.Exception.Message }
+            }
         }
     }
     foreach ($process in $started) { $process.Dispose() }

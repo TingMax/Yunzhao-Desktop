@@ -383,7 +383,12 @@ watch(
           :key="`${day}:${index}:${colorSegment.start ?? 0}:${colorSegment.end ?? 0}:${colorSegment.color || 'default'}`"
           :style="colorSegment.color ? { color: colorSegment.color } : undefined"
           >{{ colorSegment.text }}</span
-        ><span v-if="progressLabel" class="month-event-bar__progress">{{ progressLabel }}</span>
+        ><span
+          v-if="progressLabel"
+          class="month-event-bar__progress"
+          :class="{ 'is-done': note.status === 'completed' }"
+          >{{ progressLabel }}</span
+        >
       </span>
       <span
         v-if="day === segment.columnSpan && segment.continuesAfter"
@@ -540,6 +545,10 @@ watch(
 .month-event-bar__progress {
   opacity: 0.78;
   font-weight: 400;
+}
+.month-event-bar__progress.is-done {
+  color: var(--ui-status-completed);
+  opacity: 1;
 }
 .month-event-bar__continuation {
   margin-left: auto;

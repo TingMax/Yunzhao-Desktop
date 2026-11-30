@@ -73,9 +73,9 @@ pub fn get_updater_proxy() -> Option<String> {
     normalize_proxy(&registry_value(INTERNET_SETTINGS_KEY, "ProxyServer")?)
 }
 
-/// Whether this build carries an updater public key. tauri.conf.json ships the
-/// fork's key, so every build can update; a build whose config clears it (for
-/// example another fork's) cannot, and the settings panel hides the action.
+/// Whether this build carries an updater public key. tauri.conf.json ships an
+/// empty `pubkey` placeholder so local builds start; release overlays inject the
+/// real key. An empty key means the settings panel hides in-app update actions.
 #[tauri::command]
 pub fn updater_configured(app: AppHandle) -> bool {
     app.config()

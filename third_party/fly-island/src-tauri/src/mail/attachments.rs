@@ -108,6 +108,32 @@ pub(super) fn collect(body: &BodyStructure<'_>, path: Vec<u32>, out: &mut Vec<At
     }
 }
 
+/// Windows reserved device names (CON, PRN, AUX, NUL, COM1..9, LPT1..9), compared by chars
+/// so a multi-byte stem never panics on a non-char byte slice.
+fn is_reserved_device_stem(stem: &str) -> bool {
+    if ["CON", "PRN", "AUX", "NUL"].iter().any(|device| stem.eq_ignore_ascii_case(device)) {
+        return true;
+    }
+    let mut chars = stem.chars();
+    let Some(c0) = chars.next() else {
+        return false;
+    };
+    let Some(c1) = chars.next() else {
+        return false;
+    };
+    let Some(c2) = chars.next() else {
+        return false;
+    };
+    let Some(c3) = chars.next() else {
+        return false;
+    };
+    if chars.next().is_some() {
+        return false;
+    }
+    let prefix = [c0, c1, c2].iter().collect::<String>();
+    (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT")) && c3.is_ascii_digit()
+}
+
 /// `name` made safe as a Windows file name: no path separators, reserved or control
 /// characters, no reserved device names, no trailing dots or spaces, a sane length.
 pub(super) fn safe_file_name(name: &str) -> String {
@@ -120,10 +146,7 @@ pub(super) fn safe_file_name(name: &str) -> String {
         Some((stem, extension)) if !stem.is_empty() && extension.chars().count() <= 16 => (stem.to_string(), format!(".{extension}")),
         _ => (cleaned.clone(), String::new()),
     };
-    let reserved = ["CON", "PRN", "AUX", "NUL"].iter().any(|device| stem.eq_ignore_ascii_case(device))
-        || (stem.len() == 4
-            && (stem[..3].eq_ignore_ascii_case("COM") || stem[..3].eq_ignore_ascii_case("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
+    let reserved = is_reserved_device_stem(&stem);
     let stem = if stem.is_empty() { "attachment".to_string() } else if reserved { format!("_{stem}") } else { stem };
     let room = MAX_NAME_CHARS.saturating_sub(extension.chars().count()).max(1);
     format!("{}{extension}", stem.chars().take(room).collect::<String>())

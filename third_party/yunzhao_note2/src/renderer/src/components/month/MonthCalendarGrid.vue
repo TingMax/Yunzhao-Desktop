@@ -280,6 +280,19 @@ function calculateCapacity() {
     // from the badge's own size when it is not, so a font or scale change cannot make the
     // last bar touch the count.
     const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 1
+    const sampleCell = grid.querySelector('.month-day-cell')
+    const headerEl = sampleCell?.querySelector('.month-day-cell__header')
+    const cellRectForHeader = sampleCell?.getBoundingClientRect()
+    const headerRect = headerEl?.getBoundingClientRect()
+    // Clear the real date header (padding + measured header), not a fixed rem that
+    // overlaps when the user enlarges calendar fonts.
+    const eventTop =
+      cellRectForHeader && headerRect && headerRect.height > 0
+        ? Math.max(0, headerRect.bottom - cellRectForHeader.top)
+        : 32 * rem
+    const top = `${eventTop.toFixed(2)}px`
+    if (grid.style.getPropertyValue('--calendar-event-top') !== top)
+      grid.style.setProperty('--calendar-event-top', top)
     const badgeEl = grid.querySelector('.month-day-cell__count')
     const badge = badgeEl?.getBoundingClientRect()
     const cellRect = badgeEl?.closest('.month-day-cell')?.getBoundingClientRect()
@@ -669,7 +682,7 @@ async function submitQuickNote(day) {
   const options = {
     content,
     durationDays: 1,
-    durationKind: 'single_day'
+    durationKind: props.quickCreateUntilCompleted ? 'until_completed' : 'single_day'
   }
   if (day.key !== props.todayKey) {
     const time = defaultMonthNoteEffectiveTime(day.key, props.todayKey, new Date())
@@ -1048,6 +1061,7 @@ const protectedDraft = useDraftProtection({
               }"
               :aria-hidden="activeQuickCreateKey !== day.key"
               @click.stop
+              @dblclick.stop
               @submit.prevent="submitQuickNote(day)"
               @focusout="onQuickCreatorFocusOut(day, $event)"
             >
@@ -1062,6 +1076,7 @@ const protectedDraft = useDraftProtection({
                 :aria-label="`在 ${day.key} 输入新待办`"
                 @input="updateQuickDraft(day.key, $event.target.value)"
                 @contextmenu.stop
+                @dblclick.stop
                 @keydown="onQuickInputKeydown($event, day)"
               />
               <button
@@ -1095,6 +1110,7 @@ const protectedDraft = useDraftProtection({
               aria-haspopup="dialog"
               :aria-expanded="dayPreviewVisible && dayPreviewKey === day.key"
               @click.stop="toggleCountPreview(day, $event)"
+              @dblclick.stop
             >
               <!-- 未完成数在左、总数在右，斜线分开：一眼看得出还有几件没做完。
                    未完成数与总数相同时照常并列，读起来仍是“还剩几件 / 一共几件”。 -->
@@ -1169,6 +1185,9 @@ const protectedDraft = useDraftProtection({
                 @click="runContextMenuAction('create')"
               >
                 新建待办…
+              </button>
+              <button role="menuitem" type="button" @click="runContextMenuAction('preview')">
+                预览当日全部待办
               </button>
             </template>
           </div>
@@ -1349,7 +1368,7 @@ const protectedDraft = useDraftProtection({
   column-gap: var(--calendar-gap);
 }
 .month-week__events {
-  top: 32rem;
+  top: var(--calendar-event-top, 32rem);
   /* 底部留出当天数量徽标的高度，横条不会压到数字；这个值由容量计算按真实徽标量出来。 */
   bottom: var(--calendar-event-footer, 22rem);
   z-index: var(--z-local-raised);

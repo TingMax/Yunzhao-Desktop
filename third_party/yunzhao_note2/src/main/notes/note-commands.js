@@ -5,7 +5,11 @@ import {
   resolveNoteDurationUpdate,
   normalizeRequiredNoteContent
 } from '../db/db-notes.js'
-import { cancelLiveNoteReminders, editPendingReminder } from '../db/db-reminders.js'
+import {
+  cancelLiveNoteReminders,
+  editPendingReminder,
+  enqueueReminder
+} from '../db/db-reminders.js'
 import {
   addImageRecord,
   cleanupStagedImage,
@@ -231,6 +235,15 @@ export async function saveNoteDraft(payload = {}) {
     if (invalidateLiveReminder) cancelLiveNoteReminders(id, timestamp)
     if (fields.pendingReminder !== undefined && channels && !invalidateLiveReminder) {
       editPendingReminder(id, fields.pendingReminder, timestamp)
+    } else if (
+      schedule.status === 'in_progress' &&
+      (channels & 7) &&
+      !invalidateLiveReminder &&
+      (current.reminder_channels & 7) === 0
+    ) {
+      // Enabling 1/2/4 channels on an already in-progress note must create a round;
+      // editPendingReminder only edits an existing pending row.
+      enqueueReminder(id, schedule.effectiveAt, timestamp)
     }
     const submittedColorRanges = fields.contentColorRanges ?? fields.content_color_ranges
     const contentColorRanges =

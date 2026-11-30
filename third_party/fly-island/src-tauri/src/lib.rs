@@ -71,7 +71,13 @@ pub fn run() {
             if !yunzhao {
                 tray::build_tray(app)?;
             }
+            if let Err(error) = clipboard_history::init(app.handle()) {
+                eprintln!("failed to initialize clipboard history: {error}");
+            }
             translation::init(app.handle());
+            if let Err(error) = file_shelf::init(app.handle()) {
+                eprintln!("failed to initialize the file shelf: {error}");
+            }
             if !yunzhao {
                 if let Err(error) = agent_approval::init(app.handle()) {
                     eprintln!("failed to start the agent approval endpoint: {error}");

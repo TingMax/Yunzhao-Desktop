@@ -43,11 +43,12 @@ export function useIslandSettings() {
     return () => window.removeEventListener("storage", syncFromSettingsWindow);
   }, []);
 
-  // Yunzhao's settings page writes one changed field at a time. Merge it here so the page does not
-  // have to open this process's own settings window.
+  // Yunzhao's settings page writes a merged patch (all pending edits + at). Apply each key once
+  // per at so rapid consecutive edits are not last-writer-wins and one-shots do not re-fire.
   useEffect(() => {
     if (getCurrentWindow().label !== "main") return;
     let lastAt = 0;
+    const appliedAt = new Map<string, number>();
     const timer = window.setInterval(() => {
       void invoke<Record<string, unknown> | null>("read_host_island_settings")
         .then((patch) => {
@@ -55,30 +56,32 @@ export function useIslandSettings() {
           const at = Number(patch.at ?? 0);
           if (at && at === lastAt) return;
           if (at) lastAt = at;
-          applyHostedIslandCommand(patch);
+          applyHostedIslandCommand(patch, at, appliedAt);
           setSettings((current) => {
             const next = { ...current };
             let changed = false;
             for (const [key, value] of Object.entries(patch)) {
               if (key === "at" || !(key in current)) continue;
+              if (at && appliedAt.get(`setting:${key}`) === at) continue;
               const same = Array.isArray(value) && Array.isArray(current[key as keyof IslandSettings])
                 ? value.join() === (current[key as keyof IslandSettings] as unknown[]).join()
                 : current[key as keyof IslandSettings] === value;
               if (same) continue;
+              if (at) appliedAt.set(`setting:${key}`, at);
               (next as Record<string, unknown>)[key] = value;
               changed = true;
             }
-            if (typeof patch.applyAppearancePreset === "string") {
+            if (typeof patch.applyAppearancePreset === "string" && takeKey(appliedAt, "applyAppearancePreset", at)) {
               const preset = loadAppearancePresets().find((item) => item.id === patch.applyAppearancePreset);
-              if (preset) return applyAppearancePreset(current, preset);
+              if (preset) return applyAppearancePreset(changed ? next : current, preset);
             }
-            if (typeof patch.saveAppearancePreset === "string") {
+            if (typeof patch.saveAppearancePreset === "string" && takeKey(appliedAt, "saveAppearancePreset", at)) {
+              const source = changed ? next : current;
               const presets = loadAppearancePresets();
-              const next = addAppearancePreset(presets, patch.saveAppearancePreset, current, crypto.randomUUID());
-              if (next !== presets) saveAppearancePresets(next);
-              return { ...current };
+              const nextPresets = addAppearancePreset(presets, patch.saveAppearancePreset, source, crypto.randomUUID());
+              if (nextPresets !== presets) saveAppearancePresets(nextPresets);
+              return source;
             }
-            if (typeof patch.deleteAppearancePreset === "string") return { ...current };
             return changed ? next : current;
           });
         })
@@ -90,34 +93,42 @@ export function useIslandSettings() {
   return [settings, setSettings] as const;
 }
 
+/** True once for this key at this patch timestamp. */
+function takeKey(appliedAt: Map<string, number>, key: string, at: number) {
+  if (at && appliedAt.get(key) === at) return false;
+  if (at) appliedAt.set(key, at);
+  return true;
+}
+
 /** Settings that live beside the island's own settings object: language, startup, translation and presets. */
-function applyHostedIslandCommand(patch: Record<string, unknown>) {
-  if (patch.locale === "zh-CN" || patch.locale === "en") saveLocale(patch.locale);
-  if (typeof patch.detachedSettings === "boolean") saveDetachedSettings(patch.detachedSettings);
-  if (typeof patch.launchAtStartup === "boolean") void saveLaunchAtStartup(patch.launchAtStartup).catch(() => {});
-  if (patch.resetPosition === true) requestIslandPositionReset();
-  if (patch.quitIsland === true) void quitIsland().catch(() => {});
-  if (patch.checkUpdate === true) void checkForUpdate().catch(() => {});
-  if (typeof patch.autoUpdate === "boolean") setAutoUpdate(patch.autoUpdate);
-  if (typeof patch.deleteAppearancePreset === "string") {
+function applyHostedIslandCommand(patch: Record<string, unknown>, at: number, appliedAt: Map<string, number>) {
+  const take = (key: string) => takeKey(appliedAt, key, at);
+  if ((patch.locale === "zh-CN" || patch.locale === "en") && take("locale")) saveLocale(patch.locale);
+  if (typeof patch.detachedSettings === "boolean" && take("detachedSettings")) saveDetachedSettings(patch.detachedSettings);
+  if (typeof patch.launchAtStartup === "boolean" && take("launchAtStartup")) void saveLaunchAtStartup(patch.launchAtStartup).catch(() => {});
+  if (patch.resetPosition === true && take("resetPosition")) requestIslandPositionReset();
+  if (patch.quitIsland === true && take("quitIsland")) void quitIsland().catch(() => {});
+  if (patch.checkUpdate === true && take("checkUpdate")) void checkForUpdate().catch(() => {});
+  if (typeof patch.autoUpdate === "boolean" && take("autoUpdate")) setAutoUpdate(patch.autoUpdate);
+  if (typeof patch.deleteAppearancePreset === "string" && take("deleteAppearancePreset")) {
     saveAppearancePresets(removeAppearancePreset(loadAppearancePresets(), patch.deleteAppearancePreset));
   }
   const translation = loadTranslationSettings();
   let translationChanged = false;
   const nextTranslation = { ...translation, models: { ...translation.models } };
-  if (typeof patch.translationProvider === "string" && isTranslationProvider(patch.translationProvider)) {
+  if (typeof patch.translationProvider === "string" && isTranslationProvider(patch.translationProvider) && take("translationProvider")) {
     nextTranslation.provider = patch.translationProvider;
     translationChanged = true;
   }
-  if (typeof patch.translationBaseUrl === "string") {
+  if (typeof patch.translationBaseUrl === "string" && take("translationBaseUrl")) {
     nextTranslation.customBaseUrl = patch.translationBaseUrl;
     translationChanged = true;
   }
-  if (typeof patch.translationModel === "string") {
+  if (typeof patch.translationModel === "string" && take("translationModel")) {
     nextTranslation.models[nextTranslation.provider] = patch.translationModel;
     translationChanged = true;
   }
-  if (typeof patch.translationShortcut === "string" && patch.translationShortcut.trim()) {
+  if (typeof patch.translationShortcut === "string" && patch.translationShortcut.trim() && take("translationShortcut")) {
     nextTranslation.shortcut = patch.translationShortcut.trim();
     translationChanged = true;
     void setTranslationShortcut(nextTranslation.shortcut).catch(() => {});
@@ -126,8 +137,10 @@ function applyHostedIslandCommand(patch: Record<string, unknown>) {
     saveTranslationSettings(nextTranslation);
     window.dispatchEvent(new Event("focusd-island-translation-settings-saved"));
   }
-  if (typeof patch.translationSecret === "string" && patch.translationSecret.trim()) {
+  if (typeof patch.translationSecret === "string" && patch.translationSecret.trim() && take("translationSecret")) {
     void saveTranslationSecret(patch.translationSecret.trim(), nextTranslation.provider).catch(() => {});
   }
-  window.dispatchEvent(new CustomEvent("yunzhao-host-extra", { detail: patch }));
+  if (take("yunzhao-host-extra")) {
+    window.dispatchEvent(new CustomEvent("yunzhao-host-extra", { detail: patch }));
+  }
 }

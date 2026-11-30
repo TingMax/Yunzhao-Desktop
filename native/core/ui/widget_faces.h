@@ -46,7 +46,9 @@ std::vector<std::wstring> WidgetCities(WidgetKind kind, const std::vector<std::w
 struct Reminder {
     std::wstring text;
     bool done = false;
-    std::wstring progress; // what came of it: filled in when it is ticked, or along the way
+    // Shown on the calendar widget when present (layout / sync). Edited in the calendar app
+    // (SQLite); desktop widgets have no progress editor, and PublishTodos does not emit it.
+    std::wstring progress;
     int year = 0;  // a calendar todo's date; 0 means the reminders widget (no date)
     int month = 0;
     int day = 0;

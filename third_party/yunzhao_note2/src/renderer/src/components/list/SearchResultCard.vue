@@ -40,6 +40,8 @@ const displayContent = computed(() => {
   const content = String(props.note.content || '')
   return content.trim() ? content : '空白待办'
 })
+const hasProgress = computed(() => Boolean(String(props.note.progress ?? '').trim()))
+const progressDone = computed(() => props.note.status === 'completed' || Boolean(props.note.is_deleted))
 
 const contentParts = computed(() => {
   const content = displayContent.value
@@ -352,6 +354,15 @@ onUnmounted(() => {
         </p>
       </div>
 
+      <p
+        v-if="hasProgress"
+        class="src-progress"
+        :class="{ 'is-done': progressDone }"
+      >
+        <span class="src-progress__label">{{ progressDone ? '结果' : '进度' }}</span>
+        <span class="src-progress__body">{{ note.progress }}</span>
+      </p>
+
       <div class="src-meta">
         <button
           class="src-actions-trigger"
@@ -414,8 +425,9 @@ onUnmounted(() => {
             >
               恢复待办
             </button>
-            <div class="src-context-menu__divider" role="separator" />
+            <div v-if="note.is_deleted" class="src-context-menu__divider" role="separator" />
             <button
+              v-if="note.is_deleted"
               class="src-context-menu__delete"
               role="menuitem"
               :disabled="deleting"
@@ -511,6 +523,39 @@ onUnmounted(() => {
 }
 .src-content__colored {
   color: color-mix(in srgb, var(--note-range-color) 92%, transparent);
+}
+.src-progress {
+  display: flex;
+  align-items: baseline;
+  gap: 6rem;
+  margin: 6rem 0 0;
+  padding: 4rem 8rem;
+  border-radius: 6rem;
+  background: var(--ui-fill-passive);
+  color: var(--text-color);
+  font-size: calc(var(--fs-secondary) * 0.92);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  cursor: text;
+}
+.src-progress.is-done {
+  background: color-mix(in srgb, var(--ui-status-completed) 12%, transparent);
+}
+.src-progress__label {
+  flex: 0 0 auto;
+  color: var(--text-color-secondary);
+  font-size: calc(var(--fs-secondary) * 0.8);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.src-progress.is-done .src-progress__label {
+  color: var(--ui-status-completed);
+}
+.src-progress__body {
+  min-width: 0;
+  flex: 1;
 }
 .src-highlight {
   padding: 0 1rem;

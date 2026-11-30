@@ -1371,6 +1371,8 @@ void DesktopWidgets::Save() const
 
 void DesktopWidgets::PublishTodos() const
 {
+    // Progress text is edited in the calendar app (SQLite), not on the desktop widget.
+    // Do not publish an empty progress field here — that was a fake contract for the island.
     json::JsonArray items;
     for (const auto& w : widgets_) {
         if (w->kind != WidgetKind::Calendar)
@@ -1382,7 +1384,6 @@ void DesktopWidgets::PublishTodos() const
             json::JsonObject io;
             io.SetNamedValue(L"text", json::JsonValue::CreateStringValue(r.text));
             io.SetNamedValue(L"done", json::JsonValue::CreateBooleanValue(r.done));
-            io.SetNamedValue(L"progress", json::JsonValue::CreateStringValue(r.progress));
             io.SetNamedValue(L"i", json::JsonValue::CreateNumberValue(i));
             io.SetNamedValue(L"y", json::JsonValue::CreateNumberValue(r.year));
             io.SetNamedValue(L"m", json::JsonValue::CreateNumberValue(r.month));

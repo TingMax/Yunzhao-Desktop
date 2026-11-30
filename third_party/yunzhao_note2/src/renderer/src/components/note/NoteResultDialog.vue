@@ -21,30 +21,49 @@ let settled = false
 const result = ref('')
 const fieldRef = ref(null)
 const invalid = ref(false)
+const hasExistingProgress = computed(() => Boolean(String(props.note?.progress ?? '').trim()))
 
 const title = computed(() => {
   const text = String(props.note?.content || '').trim()
-  if (!text) return props.completion ? '这条待办的处理结果' : '补充处理结果 / 进度'
+  if (!text) {
+    if (props.completion) return '这条待办的处理结果'
+    return hasExistingProgress.value ? '修改处理结果 / 进度' : '补充处理结果 / 进度'
+  }
   return text.length > 28 ? `${text.slice(0, 28)}…` : text
 })
 
+async function syncOpenState() {
+  if (!props.visible) {
+    invalid.value = false
+    return
+  }
+  settled = false
+  // A note that already carries a progress keeps it here, so finishing it is a
+  // correction rather than retyping the whole sentence. Switching the open dialog
+  // to another note must refresh the same fields instead of leaving A's draft.
+  result.value = String(props.note?.progress ?? '')
+  invalid.value = false
+  await nextTick()
+  fieldRef.value?.focus()
+  fieldRef.value?.setSelectionRange?.(result.value.length, result.value.length)
+}
+
 watch(
   () => props.visible,
-  async (visible) => {
-    if (!visible) {
-      invalid.value = false
-      return
-    }
-    settled = false
-    // A note that already carries a progress keeps it here, so finishing it is a
-    // correction rather than retyping the whole sentence.
-    result.value = String(props.note?.progress ?? '')
-    invalid.value = false
-    await nextTick()
-    fieldRef.value?.focus()
-    fieldRef.value?.setSelectionRange?.(result.value.length, result.value.length)
+  () => {
+    void syncOpenState()
   },
   { immediate: true }
+)
+
+// Dialog already open for note A, then asked for note B: refresh without requiring a close.
+watch(
+  () => [props.note?.id, props.completion],
+  (next, previous) => {
+    if (!props.visible || !previous) return
+    if (next[0] === previous[0] && next[1] === previous[1]) return
+    void syncOpenState()
+  }
 )
 
 function confirm() {
@@ -81,13 +100,21 @@ function onKeydown(event) {
   <AppModalShell
     :visible="visible"
     :title="title"
-    :eyebrow="completion ? '标记完成' : '处理结果'"
+    :eyebrow="
+      completion ? '标记完成' : hasExistingProgress ? '修改处理结果' : '补充处理结果'
+    "
     :subtitle="
       completion
         ? '写下这次处理的结果或目前的进度，之后在日历上能直接看到。'
         : '随时记下这件事做到哪一步；清空即表示暂时没有结果。'
     "
-    :aria-label="completion ? '填写待办的处理结果或进度' : '修改待办的处理结果或进度'"
+    :aria-label="
+      completion
+        ? '填写待办的处理结果或进度'
+        : hasExistingProgress
+          ? '修改待办的处理结果或进度'
+          : '补充待办的处理结果或进度'
+    "
     width="min(420rem, calc(100vw - 40rem))"
     @update:visible="cancel"
   >

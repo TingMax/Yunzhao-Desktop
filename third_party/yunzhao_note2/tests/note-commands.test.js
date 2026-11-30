@@ -15,7 +15,8 @@ const state = vi.hoisted(() => ({
   stageImageDeletion: vi.fn(),
   restoreStagedImageDeletion: vi.fn(),
   cancelLiveNoteReminders: vi.fn(),
-  editPendingReminder: vi.fn()
+  editPendingReminder: vi.fn(),
+  enqueueReminder: vi.fn()
 }))
 vi.mock('../src/main/db/db-connection.js', () => ({
   getDb: () => ({
@@ -34,7 +35,8 @@ vi.mock('../src/main/db/db-notes.js', () => ({
 }))
 vi.mock('../src/main/db/db-reminders.js', () => ({
   editPendingReminder: state.editPendingReminder,
-  cancelLiveNoteReminders: state.cancelLiveNoteReminders
+  cancelLiveNoteReminders: state.cancelLiveNoteReminders,
+  enqueueReminder: state.enqueueReminder
 }))
 vi.mock('../src/main/db/db-images.js', () => ({
   stageImage: state.stageImage,
@@ -411,7 +413,7 @@ describe('complete note command coordination with controlled dependency fixtures
 
   it('rejects a deletion not owned by this note without staging resources', async () => {
     state.ownedRows = []
-    await expect(saveNoteDraft(draft())).rejects.toThrow('附件不存在或不属于当前便签')
+    await expect(saveNoteDraft(draft())).rejects.toThrow('附件不存在或不属于当前待办')
     expect(state.stageImage).not.toHaveBeenCalled()
     expect(state.transaction).not.toHaveBeenCalled()
   })
@@ -421,7 +423,7 @@ describe('complete note command coordination with controlled dependency fixtures
       state.note = { ...state.note, content: 'other writer', editVersion: 'new-version' }
       return staged
     })
-    await expect(saveNoteDraft(draft())).rejects.toThrow('便签已发生变化')
+    await expect(saveNoteDraft(draft())).rejects.toThrow('待办已发生变化')
     expect(state.run).not.toHaveBeenCalled()
     expect(state.commitStagedImage).not.toHaveBeenCalled()
     expect(state.restoreStagedImageDeletion).toHaveBeenCalledExactlyOnceWith({
@@ -439,7 +441,7 @@ describe('complete note command coordination with controlled dependency fixtures
     })
     await expect(
       saveNoteDraft(draft({ fields: { content: 'changed', remark: 'draft remark' } }))
-    ).rejects.toThrow('便签已发生变化')
+    ).rejects.toThrow('待办已发生变化')
     expect(state.run).not.toHaveBeenCalled()
     expect(state.commitStagedImage).not.toHaveBeenCalled()
     expect(state.restoreStagedImageDeletion).toHaveBeenCalledOnce()
@@ -525,6 +527,25 @@ describe('complete note command coordination with controlled dependency fixtures
     )
     expect(state.cancelLiveNoteReminders).not.toHaveBeenCalled()
     expect(state.editPendingReminder).toHaveBeenCalledWith(1, pendingReminder, expect.any(Number))
+    expect(state.enqueueReminder).not.toHaveBeenCalled()
+  })
+
+  it('enqueues a live round when enabling notify channels on an in-progress note', async () => {
+    state.note.reminder_channels = 0
+    const effectiveAt = Date.now() - 86_400_000
+    await saveNoteDraft(
+      draft({
+        fields: {
+          content: 'changed',
+          status: 'in_progress',
+          effectiveAt,
+          reminderChannels: 1
+        }
+      })
+    )
+    expect(state.cancelLiveNoteReminders).not.toHaveBeenCalled()
+    expect(state.editPendingReminder).not.toHaveBeenCalled()
+    expect(state.enqueueReminder).toHaveBeenCalledWith(1, effectiveAt, expect.any(Number))
   })
 
   it('rejects an impossible future completed state without writing SQL', async () => {

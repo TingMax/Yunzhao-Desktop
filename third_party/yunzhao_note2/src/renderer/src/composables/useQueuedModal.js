@@ -11,8 +11,10 @@ export function useQueuedModal(requested, { child = false, external = false } = 
   let generation = 0
   const visible = computed(() => Boolean(toValue(requested)) && granted.value)
 
-  function finishLeave() {
-    if (visible.value) return // A reversed transition still owns its ticket.
+  function finishLeave({ force = false } = {}) {
+    // A reversed transition still owns its ticket, unless the shell already
+    // unmounted while the request stayed open (force) or this owner disposed.
+    if (visible.value && !force && !disposed) return
     granted.value = false
     presented = false
     const done = release

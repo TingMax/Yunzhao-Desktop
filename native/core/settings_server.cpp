@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
@@ -192,7 +193,19 @@ void SettingsServer::Serve(HANDLE pipe)
             message.append(buffer.data(), bytes);
         } while (error == ERROR_MORE_DATA && message.size() < 1024 * 1024);
 
-        std::string reply = Handle(message);
+        std::string reply;
+        try {
+            reply = Handle(message);
+        } catch (const winrt::hresult_error& e) {
+            Log(L"pipe: Handle threw 0x%08X (%s)", unsigned(e.code()), e.message().c_str());
+            reply = Reply(L"error", L"request failed");
+        } catch (const std::exception& e) {
+            Log(L"pipe: Handle threw (%S)", e.what());
+            reply = Reply(L"error", L"request failed");
+        } catch (...) {
+            Log(L"pipe: Handle threw unknown exception");
+            reply = Reply(L"error", L"request failed");
+        }
         ResetEvent(ov.hEvent);
         if (!WriteFile(pipe, reply.data(), DWORD(reply.size()), &bytes, &ov)) {
             error = GetLastError();
@@ -206,7 +219,7 @@ done:
 }
 
 std::string SettingsServer::Handle(const std::string& request)
-{
+try {
     json::JsonObject o{nullptr};
     if (!json::JsonObject::TryParse(Widen(request), o) || !o.HasKey(L"op"))
         return Reply(L"error", L"malformed request");
@@ -223,6 +236,8 @@ std::string SettingsServer::Handle(const std::string& request)
                             &added);
         if (added == 3)
             return Reply(L"ok", L"exists");
+        if (added == 2)
+            return Reply(L"error", L"desktop widgets are turned off");
         return added ? Reply(L"ok") : Reply(L"error", L"no room for another widget");
     }
     if (op == L"size-calendar") {
@@ -288,6 +303,15 @@ std::string SettingsServer::Handle(const std::string& request)
         return Reply(L"ok");
     }
     return Reply(L"error", L"unknown op");
+} catch (const winrt::hresult_error& e) {
+    Log(L"pipe: malformed request threw 0x%08X (%s)", unsigned(e.code()), e.message().c_str());
+    return Reply(L"error", L"malformed request");
+} catch (const std::exception& e) {
+    Log(L"pipe: Handle exception (%S)", e.what());
+    return Reply(L"error", L"request failed");
+} catch (...) {
+    Log(L"pipe: Handle unknown exception");
+    return Reply(L"error", L"request failed");
 }
 
 } // namespace yunzhao

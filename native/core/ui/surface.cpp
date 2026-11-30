@@ -55,6 +55,7 @@ constexpr wchar_t kClass[] = L"YunzhaoSurface";
 constexpr UINT_PTR kHideTimer = 0x5A01, kGlassWaitTimer = 0x5A03;
 constexpr UINT kHideMs = 140;     // the closing pop (PopVisual) lasts 130 ms
 constexpr double kGlassWaitMs = 300; // then a plain panel stands in for missing glass
+constexpr double kPresentWaitMs = 500; // presentPending_ escape if glass never answers
 
 constexpr UINT WM_SURFACE_FRAME = WM_APP + 0x42;
 
@@ -1103,9 +1104,11 @@ void Surface::ApplyRegion()
         return; // its own region (ApplyPlacement)
     RECT r{};
     if (region_.right > region_.left && region_.bottom > region_.top) {
+        // region_ is content DIP (same as paint/hit-test). Window client space includes the
+        // shadow inset on every side — offset by inset, do not inflate only right/bottom.
         const int inset = InsetPx();
-        r = RECT{LONG(std::floor(region_.left * scale_)), LONG(std::floor(region_.top * scale_)), LONG(std::ceil(region_.right * scale_)) + 2 * inset,
-                 LONG(std::ceil(region_.bottom * scale_)) + 2 * inset};
+        r = RECT{LONG(std::floor(region_.left * scale_)) + inset, LONG(std::floor(region_.top * scale_)) + inset,
+                 LONG(std::ceil(region_.right * scale_)) + inset, LONG(std::ceil(region_.bottom * scale_)) + inset};
     }
     if (EqualRect(&r, &inputRegion_))
         return;
@@ -1322,8 +1325,17 @@ void Surface::Paint()
     if (presentPending_) {
         // Keep this buffer paired with its glass. Input and time continue to
         // advance; the next frame uses their latest state once it is presented.
-        frameWanted_ = true;
-        return;
+        // If glass never answers (ctor failure / null waitable), do not freeze forever.
+        if (ClockMs() - presentPendingMs_ > kPresentWaitMs) {
+            Present();
+        } else {
+            frameWanted_ = true;
+            return;
+        }
+        if (presentPending_) {
+            frameWanted_ = true;
+            return;
+        }
     }
     if (!visible_ || !EnsureDevice())
         return;
@@ -1410,6 +1422,7 @@ void Surface::Paint()
     paintMs_ = ms;
     presentGen_ = glassGen_;
     presentPending_ = true;
+    presentPendingMs_ = ClockMs();
     bool waitForGlass = glassPending_ && glassReady_ && !IsGlassPresented(hwnd_, presentGen_);
     glassPending_ = false;
     if (!waitForGlass)

@@ -691,10 +691,13 @@ void ApplySettings(const Settings& s)
     g_app.widgets->SetTimetableBadge(float(s.timetableBadgeScale));
     g_app.widgets->SetEnabled(s.widgets);
     g_app.widgetsOn = s.widgets;
-    // Global hotkeys are temporarily disabled: the low-level Win key hook conflicts
-    // with other software and there is no in-app conflict prompt yet.
-    if (g_app.winKey) {
+    // Global hotkeys stay forced off: the low-level Win key hook conflicts with other
+    // software and there is no in-app conflict prompt yet. Log once per process.
+    if (g_app.winKey)
         g_app.winKey.reset();
+    static bool loggedWinKeyOff = false;
+    if (!loggedWinKeyOff) {
+        loggedWinKeyOff = true;
         Log(L"winkey: disabled (conflicts with other software)");
     }
     g_app.winKeyStart = false;
@@ -1378,8 +1381,10 @@ LRESULT CALLBACK HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         break;
     case WM_YUNZHAO_ADD_WIDGET:
-        if (!(w <= WPARAM(WidgetKind::Habits) && l >= 0 && l <= LPARAM(WidgetSize::Large) && g_app.widgetsOn && g_app.widgets))
+        if (!(w <= WPARAM(WidgetKind::Habits) && l >= 0 && l <= LPARAM(WidgetSize::Large)))
             return 0;
+        if (!g_app.widgetsOn || !g_app.widgets)
+            return 2; // widgets module off — not "no room"
         return g_app.widgets->Toggle(WidgetKind(w), WidgetSize(l));
     case WM_YUNZHAO_SIZE_CALENDAR:
         if (g_app.widgetsOn && g_app.widgets)
@@ -1589,7 +1594,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int)
     // Launchpad, the now-playing entry and the folder stack: one door for the three (upstream 3.0).
     g_app.extras = std::make_unique<ExtrasHost>(instance, *g_app.catalog, [](const std::function<void(Bar&)>& each) { ForBars(each); });
     g_app.extras->onPanelsChanged = [] { g_app.notes->PanelsChanged(); };
-    g_app.extras->onOpenSettings = [](const wchar_t* page) { (void)page; }; // the settings page is not part of this port yet
+    g_app.extras->onOpenSettings = [](const wchar_t* page) { OpenSettings(page && *page ? page : L"stacks"); };
     g_app.notes = std::make_unique<Notifications>(instance);
     g_app.tray = std::make_unique<TrayModel>(g_app.host, WM_TRAY_ICONS, [] {
         std::vector<PinnedApp> names;

@@ -13,6 +13,10 @@ internal static class Program
         // a window, a graphics device, or the settings-window singleton.
         if (args.Length > 0 && args[0] is "--queue-update" or "--finish-update" or "--resume-update" or "--close-update")
             return Task.Run(() => ReleaseInstaller.RunBackground(args)).GetAwaiter().GetResult();
+        // Finish or roll back an install↔backup swap that died mid-way.
+        try { ReleaseInstaller.TryRepairInterruptedSwap(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        { App.LogCrash(error); }
         XamlGeneratedProgram.XamlGeneratedMain();
         return 0;
     }

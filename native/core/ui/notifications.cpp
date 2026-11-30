@@ -226,10 +226,31 @@ void Notifications::Post(Notice n, bool silent)
         std::erase_if(popupIds_, [&](uint64_t id) { return std::none_of(notices_.begin(), notices_.end(), [&](const Notice& o) { return o.id == id; }); });
     }
     Log(L"notify: posted %llu from %s (%s)", n.id, n.app.c_str(), n.source.c_str());
-    (void)silent;
     PublishIslandNotice(n);
-    if (popup_.surface && popup_.surface->Visible())
-        HidePopup(L"shown on the island");
+
+    // The open list shows it right away; otherwise it pops up, unless silent or the user
+    // is in a full-screen app, presenting, or in quiet hours.
+    if (silent || center_.surface->Visible()) {
+        Changed();
+        return;
+    }
+    int quiet = QuietState();
+    if (quiet != QUNS_ACCEPTS_NOTIFICATIONS && quiet != QUNS_APP) {
+        Log(L"notify: popup suppressed (user notification state %d)", quiet);
+        Changed();
+        return;
+    }
+    if (auto old = std::find(popupIds_.begin(), popupIds_.end(), n.id); old != popupIds_.end()) {
+        ShiftStack(Mode::Popup, size_t(old - popupIds_.begin()), -1);
+        popupIds_.erase(old);
+    }
+    popupIds_.insert(popupIds_.begin(), n.id);
+    if (topRight_)
+        popup_.scroll = popup_.scrollTarget = 0; // a new arrival takes the top slot
+    ShiftStack(Mode::Popup, 0, +1);
+    Layout(Mode::Popup);
+    if (popup_.surface->Visible())
+        SetTimer(popup_.surface->Hwnd(), kPopupTimer, UINT(timeout_ * 1000), nullptr);
     Changed();
 }
 

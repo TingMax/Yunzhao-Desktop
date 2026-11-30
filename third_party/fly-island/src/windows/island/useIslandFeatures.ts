@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { IslandSettings } from "../../features/appearance/types";
 import type { MessageView } from "../../features/messages/Messages";
 import type { MailController } from "../../features/messages/mail/MailPanel";
+import { usePlugins } from "../../features/plugins";
 import { islandPageFor, resolveIslandPage, resolveMessageSource, type IslandFeatures } from "./features";
 import type { IslandPage } from "./types";
 
 type IslandFeatureOptions = {
   settings: IslandSettings;
+  clipboardEnabled: boolean;
   qqEnabled: boolean;
   wechatEnabled: boolean;
   wecomEnabled: boolean;
@@ -26,6 +28,7 @@ type IslandFeatureOptions = {
  */
 export function useIslandFeatures({
   settings,
+  clipboardEnabled,
   qqEnabled,
   wechatEnabled,
   wecomEnabled,
@@ -40,18 +43,18 @@ export function useIslandFeatures({
   const hasPluginMessages = Object.values(plugins.registry.installed).some((p) => p.enabled && p.manifest.contributes.includes("notifications"));
   const features = useMemo<IslandFeatures>(() => ({
     plugin: hasPluginMessages,
-    todo: false,
+    todo: settings.todoEnabled,
     music: settings.musicEnabled,
-    clipboard: false,
-    shelf: false,
+    clipboard: clipboardEnabled,
+    shelf: settings.shelfEnabled,
     qq: qqEnabled,
     wechat: wechatEnabled,
     wecom: wecomEnabled,
     qqMail: settings.mailEnabled,
     vault: true,
-    agents: false,
+    agents: settings.agentStatusEnabled,
     translation: settings.translationEnabled && settings.translationTarget === "island",
-  }), [qqEnabled, settings.agentStatusEnabled, settings.mailEnabled, settings.musicEnabled, settings.translationEnabled, settings.translationTarget, wechatEnabled, wecomEnabled, hasPluginMessages]);
+  }), [clipboardEnabled, qqEnabled, settings.agentStatusEnabled, settings.mailEnabled, settings.musicEnabled, settings.shelfEnabled, settings.todoEnabled, settings.translationEnabled, settings.translationTarget, wechatEnabled, wecomEnabled, hasPluginMessages]);
 
   useEffect(() => {
     const next = islandPageFor(page, features, settings.clipboardDetached);
@@ -87,4 +90,3 @@ export function useIslandFeatures({
 
   return { features, openEnabledPage };
 }
-import { usePlugins } from "../../features/plugins";

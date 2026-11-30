@@ -1,6 +1,14 @@
 import { createRequire } from 'node:module'
 import { app, BrowserWindow, Notification, screen, ipcMain } from 'electron'
-import { existsSync, readFileSync, unlinkSync, watch, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  watch,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -833,16 +841,17 @@ export function publishYunzhaoFrame(win) {
   restHome = bounds
   const origin = screen.dipToScreenPoint({ x: bounds.x, y: bounds.y })
   const far = screen.dipToScreenPoint({ x: bounds.x + bounds.width, y: bounds.y + bounds.height })
-  writeFileSync(
-    cmdPath,
-    JSON.stringify({
+  try {
+    writeHostJson(cmdPath, {
       cmd: 'place',
       left: Math.round(origin.x),
       top: Math.round(origin.y),
       right: Math.round(far.x),
       bottom: Math.round(far.y)
     })
-  )
+  } catch (error) {
+    console.warn('[Yunzhao] 写出窗口位置失败:', error)
+  }
 }
 
 function placeWindow(win, place) {
@@ -1091,8 +1100,38 @@ function surfacePreload() {
   return fromCwd
 }
 
+/** Prefer app path / module dir so packaged asar installs do not depend on process.cwd(). */
 function surfaceFile(name) {
-  return join(process.cwd(), 'side', name)
+  const candidates = [join(app.getAppPath(), 'side', name), join(process.cwd(), 'side', name)]
+  let dir = dirname(fileURLToPath(import.meta.url))
+  for (let i = 0; i < 6; i += 1) {
+    candidates.push(join(dir, 'side', name))
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return candidates[0]
+}
+
+/** Write then rename so a crash cannot leave truncated host JSON. */
+function writeHostJson(filePath, value) {
+  mkdirSync(dirname(filePath), { recursive: true })
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(temporaryPath, text)
+  try {
+    renameSync(temporaryPath, filePath)
+  } catch {
+    try {
+      unlinkSync(filePath)
+    } catch {
+      // Destination may not exist yet on first write.
+    }
+    renameSync(temporaryPath, filePath)
+  }
 }
 
 function placeBeside(host, width, height) {
@@ -1314,7 +1353,7 @@ function saveHandoutPiece(key, html) {
   }
   if (!all || typeof all !== 'object' || Array.isArray(all)) all = {}
   all[key] = html
-  writeFileSync(handoutsPath, JSON.stringify(all))
+  writeHostJson(handoutsPath, all)
   scheduleCloudSync()
   return true
 }
@@ -1465,7 +1504,7 @@ export function startYunzhaoHost({ getWindow, getMode, switchView, suspendDock, 
       body.teacher = typeof payload?.teacher === 'string' ? payload.teacher : ''
       body.scope = payload?.scope === 'week' ? 'week' : 'fixed'
     }
-    writeFileSync(cmdPath, JSON.stringify(body))
+    writeHostJson(cmdPath, body)
     return true
   })
   const send = (channel, payload) => {
@@ -1485,7 +1524,7 @@ export function startYunzhaoHost({ getWindow, getMode, switchView, suspendDock, 
     if (!body || typeof body !== 'object' || Array.isArray(body)) return false
     const text = JSON.stringify(body)
     if (text.length > 8_000_000) return false
-    writeFileSync(handoutsPath, text)
+    writeHostJson(handoutsPath, text)
     scheduleCloudSync()
     return true
   })
@@ -1556,7 +1595,7 @@ export function startYunzhaoHost({ getWindow, getMode, switchView, suspendDock, 
       // The table window uploads on its own when it is open.
     }
     await new Promise((resolve) => setTimeout(resolve, 3500))
-    writeFileSync(cmdPath, JSON.stringify({ cmd: 'sign-out' }))
+    writeHostJson(cmdPath, { cmd: 'sign-out' })
     setTimeout(() => app.quit(), 400)
     return true
   })
@@ -1573,7 +1612,7 @@ export function startYunzhaoHost({ getWindow, getMode, switchView, suspendDock, 
     const time = typeof plan?.time === 'string' && /^\d{2}:\d{2}$/.test(plan.time) ? plan.time : '08:00'
     const channels = Math.max(0, Math.min(15, Number(plan?.channels) || 0))
     const current = readDailyPlan()
-    writeFileSync(dailyPlanPath, JSON.stringify({ time, channels, fired: current.fired || '' }))
+    writeHostJson(dailyPlanPath, { time, channels, fired: current.fired || '' })
     return readDailyPlan()
   })
   ipcMain.handle('yunzhao:table', () => readYunzhaoTable())
@@ -1611,7 +1650,11 @@ export function startYunzhaoHost({ getWindow, getMode, switchView, suspendDock, 
             // The table uploads on its own when that window is open.
           }
           await new Promise((resolve) => setTimeout(resolve, 3500))
-          writeFileSync(cmdPath, JSON.stringify({ cmd: 'sign-out' }))
+          try {
+            writeHostJson(cmdPath, { cmd: 'sign-out' })
+          } catch (error) {
+            console.warn('[Yunzhao] 写出退出指令失败:', error)
+          }
           setTimeout(() => app.quit(), 400)
         })()
       }
@@ -1775,7 +1818,7 @@ function watchHostedUiSettings(applyUiSetting, getSettings, getWindow) {
   }
   const publish = () => {
     try {
-      writeFileSync(statePath, JSON.stringify(state))
+      writeHostJson(statePath, state)
     } catch {
       // The settings page keeps its own defaults until the calendar can be read.
     }
@@ -1845,9 +1888,9 @@ function watchHostedUiSettings(applyUiSetting, getSettings, getWindow) {
 }
 
 function calendarSettingsUrl() {
-  const dev = process.env.ELECTRON_RENDERER_URL
-  if (dev) return `${dev.replace(/\/$/, '')}/calendar-settings.html`
-  return pathToFileURL(join(process.cwd(), 'out', 'renderer', 'calendar-settings.html')).href
+  const page = surfacePage('calendar-settings.html')
+  if (page.kind === 'url') return page.target
+  return pathToFileURL(page.target).href
 }
 
 function publishCalendarSettingsHwnd(win) {
@@ -2010,21 +2053,27 @@ function startIsland(getWindow) {
     }
   }, 120)
   setInterval(() => {
-    const plan = readDailyPlan()
-    if (!plan.channels || !plan.time) return
-    const now = new Date()
-    const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-    const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
-    if (stamp !== plan.time || plan.fired === day) return
-    writeFileSync(dailyPlanPath, JSON.stringify({ ...plan, fired: day }))
-    const items = incompleteTodosThroughToday()
-    if (!items.length) return
-    const text = items.map((item) => `${item.past ? '逾期 ' : ''}${item.label} ${item.text}`).join('\n')
-    if (plan.channels & 1 && Notification.isSupported()) {
-      new Notification({ title: '未完成待办', body: text.slice(0, 180) }).show()
+    try {
+      const plan = readDailyPlan()
+      if (!plan.channels || !plan.time) return
+      const now = new Date()
+      const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+      const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
+      if (stamp !== plan.time || plan.fired === day) return
+      writeHostJson(dailyPlanPath, { ...plan, fired: day })
+      const items = incompleteTodosThroughToday()
+      if (!items.length) return
+      const text = items
+        .map((item) => `${item.past ? '逾期 ' : ''}${item.label} ${item.text}`)
+        .join('\n')
+      if (plan.channels & 1 && Notification.isSupported()) {
+        new Notification({ title: '未完成待办', body: text.slice(0, 180) }).show()
+      }
+      if (plan.channels & 8 || plan.channels & 2) openBlockingTodoPopup(items)
+      const host = getWindow()
+      if (plan.channels & 4 && host && !host.isDestroyed()) host.flashFrame(true)
+    } catch (error) {
+      console.warn('[Yunzhao] 每日待办提醒失败:', error)
     }
-    if (plan.channels & 8 || plan.channels & 2) openBlockingTodoPopup(items)
-    const host = getWindow()
-    if (plan.channels & 4 && host && !host.isDestroyed()) host.flashFrame(true)
   }, 20000)
 }

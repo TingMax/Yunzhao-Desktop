@@ -174,7 +174,9 @@ internal sealed class CoreClient : IDisposable
             return "核心连接已中断，尚未确认保存结果。请重新连接后检查已保存的设置。";
         try
         {
-            LastSaveWarning = WriteFile(s);
+            // Offline path never hits the core's Clamp(); re-parse so ranges and
+            // preset stay within the same bounds as a connected commit.
+            LastSaveWarning = WriteFile(BarSettings.FromJson(s.ToJson(), new()));
             return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

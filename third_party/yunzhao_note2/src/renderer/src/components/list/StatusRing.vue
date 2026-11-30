@@ -47,7 +47,9 @@ function activate() {
       { 'sr-control--actionable': actionable }
     ]"
     :style="styleVars"
-    :disabled="!actionable || busy"
+    :disabled="!actionable"
+    :aria-disabled="busy || undefined"
+    :aria-busy="busy || undefined"
     :title="actionable ? meta.action : meta.label"
     :aria-label="actionable ? meta.action : meta.label"
     @click.stop="activate"
@@ -89,7 +91,8 @@ function activate() {
 .sr-control--actionable {
   cursor: pointer;
 }
-.sr-control:disabled {
+.sr-control:disabled,
+.sr-control[aria-disabled='true'] {
   pointer-events: none;
 }
 .sr-visual {
@@ -242,8 +245,10 @@ function activate() {
     stroke-dasharray 420ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 0ms linear 420ms;
 }
-.sr-control--completed.sr-control--actionable:not(:disabled):hover .sr-reopen-preview-track,
-.sr-control--completed.sr-control--actionable:not(:disabled):focus-visible .sr-reopen-preview-track,
+.sr-control--completed.sr-control--actionable:not(:disabled):not([aria-disabled='true']):hover
+  .sr-reopen-preview-track,
+.sr-control--completed.sr-control--actionable:not(:disabled):not([aria-disabled='true']):focus-visible
+  .sr-reopen-preview-track,
 .sr-control--completed-to-in_progress.sr-control--acknowledging .sr-reopen-preview-track,
 .sr-control--completed-to-in_progress.sr-control--waiting .sr-reopen-preview-track,
 .sr-control--completed-to-in_progress.sr-control--playing .sr-reopen-preview-track {

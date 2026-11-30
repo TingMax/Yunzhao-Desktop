@@ -329,8 +329,7 @@ const releaseRendererDomainRules = Object.freeze({
     'tests/view-visibility-shortcut-ui.test.js',
     'tests/help-center-electron.mjs'
   ],
-  'src/renderer/src/components/help/mock/MockNewNotePanel.vue': ['tests/help-center-electron.mjs'],
-  'src/renderer/src/components/help/mock/MockNoteCard.vue': ['tests/help-center-electron.mjs']
+  'src/renderer/src/components/help/mock/MockNewNotePanel.vue': ['tests/help-center-electron.mjs']
 })
 
 module.exports = { releaseRendererDomainRules }

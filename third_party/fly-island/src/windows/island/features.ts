@@ -20,7 +20,7 @@ export type IslandFeatures = {
   translation: boolean;
 };
 
-const PAGE_ORDER: IslandPage[] = ["music", "vault", "qq", "translation"];
+const PAGE_ORDER: IslandPage[] = ["todo", "music", "clipboard", "shelf", "vault", "qq", "agents", "translation"];
 const SOURCE_ORDER: MessageSource[] = ["wechat", "wecom", "qq", "qqMail", "plugin"];
 
 export function isPageEnabled(page: IslandPage, features: IslandFeatures): boolean {

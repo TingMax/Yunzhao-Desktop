@@ -124,6 +124,17 @@ function normalizeQueryOffset(value) {
  * 创建与编辑使用同一时间基础：未来未开始，当前/历史允许进行中或已完成。
  * completed 的 finished_at 是实际完成时间；兼容非完成旧记录的状态时间值。
  */
+/** Next custom-sort slot for a pin group so new notes do not all land on 0 and force a full reorder. */
+function nextNoteSortOrder(isPinned) {
+  const row = getDb()
+    .prepare(
+      `SELECT MAX(sort_order) AS max_order FROM notes WHERE is_deleted = 0 AND is_pinned = ?`
+    )
+    .get(isPinned ? 1 : 0)
+  const max = Number(row?.max_order)
+  return (Number.isFinite(max) && max > 0 ? max : 0) + 65536
+}
+
 export function createNote(
   {
     content = '',
@@ -139,7 +150,7 @@ export function createNote(
     notifyEnabled = 0,
     reminderChannels,
     isPinned = 0,
-    sortOrder = 0
+    sortOrder = null
   } = {},
   { allowEmptyContent = false } = {}
 ) {
@@ -158,8 +169,14 @@ export function createNote(
   })
   const { status } = schedule
   const channels =
-    status === 'initialized' ? normalizeReminderChannels(reminderChannels, notifyEnabled) : 0
-  const pendingNotification = channels ? 1 : 0
+    status === 'completed' ? 0 : normalizeReminderChannels(reminderChannels, notifyEnabled)
+  const pendingNotification = status === 'initialized' && channels ? 1 : 0
+  const pinned = isPinned ? 1 : 0
+  const explicitSortOrder = Number(sortOrder)
+  const resolvedSortOrder =
+    Number.isFinite(explicitSortOrder) && explicitSortOrder > 0
+      ? explicitSortOrder
+      : nextNoteSortOrder(pinned)
 
   const result = getDb()
     .prepare(
@@ -175,19 +192,25 @@ export function createNote(
       String(remark ?? ''),
       String(progress ?? ''),
       status,
-      isPinned ? 1 : 0,
+      pinned,
       pendingNotification,
       channels,
       schedule.effectiveAt,
       normalizedDuration.durationDays,
       normalizedDuration.durationKind,
       schedule.finishedAt,
-      sortOrder,
+      resolvedSortOrder,
       ts,
       ts
     )
 
-  return getNoteById(result.lastInsertRowid)
+  const noteId = Number(result.lastInsertRowid)
+  // in_progress notes with system/popup/tray channels need a live round immediately;
+  // initialized notes wait for activateNotes, and force-only (bit 8) uses the daily plan.
+  if (status === 'in_progress' && (channels & 7)) {
+    enqueueReminder(noteId, schedule.effectiveAt, ts)
+  }
+  return getNoteById(noteId)
 }
 
 /**
@@ -210,19 +233,21 @@ export function createRecurringNoteSnapshot({
     throw new Error('循环待办缺少有效的计划时间')
   }
 
+  const pinned = isPinned ? 1 : 0
   const result = db
     .prepare(
       `INSERT INTO notes (
          note_type, content, status, is_pinned, notify_enabled, reminder_channels,
          effective_at, finished_at, sort_order, created_at, updated_at, from_template
-       ) VALUES ('one_time', ?, 'in_progress', ?, 0, ?, ?, ?, 0, ?, ?, 1)`
+       ) VALUES ('one_time', ?, 'in_progress', ?, 0, ?, ?, ?, ?, ?, ?, 1)`
     )
     .run(
       content,
-      isPinned ? 1 : 0,
+      pinned,
       normalizeReminderChannels(reminderChannels),
       scheduledAt,
       ts,
+      nextNoteSortOrder(pinned),
       ts,
       ts
     )

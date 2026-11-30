@@ -87,10 +87,12 @@ function createSnapshot(note) {
     effectiveAt: formatDateTime(note.effective_at),
     finishedAt: note.status === 'completed' ? formatDateTime(note.finished_at) : '',
     durationKind:
-      note.duration_kind === NOTE_DURATION_KINDS.FIXED_DAYS ||
-      (!note.duration_kind && Number(note.duration_days) > 1)
-        ? NOTE_DURATION_KINDS.FIXED_DAYS
-        : NOTE_DURATION_KINDS.SINGLE_DAY,
+      note.duration_kind === NOTE_DURATION_KINDS.UNTIL_COMPLETED
+        ? NOTE_DURATION_KINDS.UNTIL_COMPLETED
+        : note.duration_kind === NOTE_DURATION_KINDS.FIXED_DAYS ||
+            (!note.duration_kind && Number(note.duration_days) > 1)
+          ? NOTE_DURATION_KINDS.FIXED_DAYS
+          : NOTE_DURATION_KINDS.SINGLE_DAY,
     durationDays: Number(note.duration_days) || 1,
     reminderChannels: Number(note.reminder_channels ?? (note.notify_enabled ? 1 : 0)),
     pendingReminderTime: note.pending_reminder ? formatDateTime(note.pending_reminder.due_at) : '',
@@ -334,7 +336,12 @@ async function handleSave() {
         progress: progress.value.replace(/\r\n?/g, '\n'),
         contentColorRanges: normalizeNoteTextColorRanges(contentColorRanges.value, text),
         ...stateFields,
-        durationKind: durationKind.value === 'fixed_days' ? 'fixed_days' : 'single_day',
+        durationKind:
+          durationKind.value === NOTE_DURATION_KINDS.FIXED_DAYS
+            ? NOTE_DURATION_KINDS.FIXED_DAYS
+            : durationKind.value === NOTE_DURATION_KINDS.UNTIL_COMPLETED
+              ? NOTE_DURATION_KINDS.UNTIL_COMPLETED
+              : NOTE_DURATION_KINDS.SINGLE_DAY,
         durationDays: durationDays.value,
         reminderChannels: storedReminderChannels(reminderChannels.value, {
           completed: status.value === 'completed',
