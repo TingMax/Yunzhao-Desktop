@@ -35,7 +35,9 @@ internal sealed class BitsTransfer : IDisposable
     internal void Add(Uri source, string target) => job.AddFile(source.AbsoluteUri, target);
     internal void OnTransferred(string program)
     {
-        job.SetNotifyCmdLine(program, $"\"{program}\" --finish-update");
+        // Parameters must not repeat the program path: CreateProcess keeps ApplicationName
+        // as the exe, and a duplicated path becomes args[0], so Main never sees --finish-update.
+        job.SetNotifyCmdLine(program, "--finish-update");
         job.SetNotifyFlags(3); // transferred or permanent error; transient errors retry in BITS
         job.SetMinimumRetryDelay(30);
     }

@@ -148,7 +148,15 @@ pub(super) fn translations(krc: &str) -> Option<Vec<String>> {
     let lines: Vec<String> = translation["lyricContent"]
         .as_array()?
         .iter()
-        .map(|words| words[0].as_str().unwrap_or_default().trim().to_string())
+        .map(|words| {
+            words
+                .as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|word| word.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        })
         .collect();
     (!lines.is_empty()).then_some(lines)
 }

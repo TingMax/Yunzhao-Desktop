@@ -33,6 +33,7 @@ const emit = defineEmits(['saved', 'cancel'])
 const { showMessage } = useMessage()
 const content = ref('')
 const remark = ref('')
+const progress = ref('')
 const contentColorRanges = ref([])
 const statusChoice = ref('initialized')
 const effectiveAt = ref('')
@@ -80,15 +81,18 @@ function createSnapshot(note) {
   return {
     content: note.content || '',
     remark: String(note.remark ?? ''),
+    progress: String(note.progress ?? ''),
     contentColorRanges: normalizeNoteTextColorRanges(note.content_color_ranges, note.content || ''),
     status: note.status,
     effectiveAt: formatDateTime(note.effective_at),
     finishedAt: note.status === 'completed' ? formatDateTime(note.finished_at) : '',
     durationKind:
-      note.duration_kind === NOTE_DURATION_KINDS.FIXED_DAYS ||
-      (!note.duration_kind && Number(note.duration_days) > 1)
-        ? NOTE_DURATION_KINDS.FIXED_DAYS
-        : NOTE_DURATION_KINDS.SINGLE_DAY,
+      note.duration_kind === NOTE_DURATION_KINDS.UNTIL_COMPLETED
+        ? NOTE_DURATION_KINDS.UNTIL_COMPLETED
+        : note.duration_kind === NOTE_DURATION_KINDS.FIXED_DAYS ||
+            (!note.duration_kind && Number(note.duration_days) > 1)
+          ? NOTE_DURATION_KINDS.FIXED_DAYS
+          : NOTE_DURATION_KINDS.SINGLE_DAY,
     durationDays: Number(note.duration_days) || 1,
     reminderChannels: Number(note.reminder_channels ?? (note.notify_enabled ? 1 : 0)),
     pendingReminderTime: note.pending_reminder ? formatDateTime(note.pending_reminder.due_at) : '',
@@ -105,6 +109,7 @@ function resetFromNote(note) {
   initialVersion.value = note.editVersion
   content.value = snapshot.content
   remark.value = snapshot.remark
+  progress.value = snapshot.progress
   contentColorRanges.value = snapshot.contentColorRanges.map((range) => ({ ...range }))
   statusChoice.value = snapshot.status
   effectiveAt.value = snapshot.effectiveAt
@@ -216,6 +221,7 @@ const hasChanges = computed(() => {
     attachmentDirty.value ||
     content.value !== initial.content ||
     remark.value !== initial.remark ||
+    progress.value !== initial.progress ||
     JSON.stringify(contentColorRanges.value) !== JSON.stringify(initial.contentColorRanges) ||
     statusChoice.value !== initial.status ||
     effectiveAt.value !== initial.effectiveAt ||
@@ -327,9 +333,15 @@ async function handleSave() {
       fields: {
         content: text,
         remark: remark.value.replace(/\r\n?/g, '\n'),
+        progress: progress.value.replace(/\r\n?/g, '\n'),
         contentColorRanges: normalizeNoteTextColorRanges(contentColorRanges.value, text),
         ...stateFields,
-        durationKind: durationKind.value === 'fixed_days' ? 'fixed_days' : 'single_day',
+        durationKind:
+          durationKind.value === NOTE_DURATION_KINDS.FIXED_DAYS
+            ? NOTE_DURATION_KINDS.FIXED_DAYS
+            : durationKind.value === NOTE_DURATION_KINDS.UNTIL_COMPLETED
+              ? NOTE_DURATION_KINDS.UNTIL_COMPLETED
+              : NOTE_DURATION_KINDS.SINGLE_DAY,
         durationDays: durationDays.value,
         reminderChannels: storedReminderChannels(reminderChannels.value, {
           completed: status.value === 'completed',
@@ -369,6 +381,7 @@ const protectedDraft = useDraftProtection({
   fields: {
     content,
     remark,
+    progress,
     contentColorRanges,
     statusChoice,
     effectiveAt,
@@ -409,6 +422,13 @@ const commitLocked = computed(() => protectedDraft.commitLocked.value)
       />
 
       <NoteRemarkField v-model="remark" class="ne-stagger" style="animation-delay: 35ms" />
+      <NoteRemarkField
+        v-model="progress"
+        class="ne-stagger"
+        style="animation-delay: 45ms"
+        label="处理结果 / 进度"
+        placeholder="这件事做到了哪一步、结果是什么…"
+      />
 
       <div class="ne-field-row ne-stagger" style="animation-delay: 70ms">
         <label class="ne-field-label">生效时间<HelpButton :text="scheduleHelp" /></label>

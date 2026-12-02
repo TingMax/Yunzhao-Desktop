@@ -311,7 +311,23 @@ public sealed partial class MainWindow
     [System.Runtime.InteropServices.DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
     private FileSystemWatcher? _widgetWatcher;
 
-    private static string WidgetsPath => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(CoreClient.SettingsPath)!, "widgets.json");
+    // Matches native AccountDataDir(): users\<id>\widgets.json when logged in.
+    private static string WidgetsPath
+    {
+        get
+        {
+            string root = System.IO.Path.GetDirectoryName(CoreClient.SettingsPath)!;
+            var account = DesktopAccount.Read();
+            if (account != null && account.Id.Length > 0 &&
+                !account.Id.Contains('\\') && !account.Id.Contains('/') && !account.Id.Contains(':') && !account.Id.Contains('.'))
+            {
+                string dir = System.IO.Path.Combine(root, "users", account.Id);
+                Directory.CreateDirectory(dir);
+                return System.IO.Path.Combine(dir, "widgets.json");
+            }
+            return System.IO.Path.Combine(root, "widgets.json");
+        }
+    }
 
     private void OnWidgetStageSizeChanged(object sender, SizeChangedEventArgs e)
     {

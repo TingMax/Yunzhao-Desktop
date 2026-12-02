@@ -44,10 +44,17 @@ public partial class App : Application
         s_instance = new Mutex(true, @"Local\Yunzhao.Settings", out bool created);
         if (!created)
         {
-            // Title was renamed from Atrium; try both so an already-open window still comes forward.
-            var other = FindWindow(null, WindowTitle);
-            if (other == IntPtr.Zero)
-                other = FindWindow(null, LegacyWindowTitle);
+            // The first instance may still be creating its window. Retry briefly
+            // instead of exiting silently when the mutex is held but FindWindow misses.
+            IntPtr other = IntPtr.Zero;
+            for (int attempt = 0; attempt < 20 && other == IntPtr.Zero; attempt++)
+            {
+                if (attempt > 0) Thread.Sleep(50);
+                // Title was renamed from Atrium; try both so an already-open window still comes forward.
+                other = FindWindow(null, WindowTitle);
+                if (other == IntPtr.Zero)
+                    other = FindWindow(null, LegacyWindowTitle);
+            }
             if (other != IntPtr.Zero)
             {
                 GetWindowThreadProcessId(other, out uint pid);

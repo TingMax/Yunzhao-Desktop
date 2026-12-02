@@ -7,6 +7,14 @@ const xlsx = require('xlsx');
 const { getDb, getMainDb, runWithClass, getClassContext } = require('../db');
 const { PROVIDER_PRESETS, DEFAULT_SYSTEM_PROMPT, gradePaper, testConnection, normalizeQuestion, normalizeResult, normalizeConfidence } = require('../services/aiModel');
 
+// Keep multer destinations under uploads/: basename + strip traversal / control chars.
+function sanitizeMulterFilename(originalname) {
+  let base = path.basename(String(originalname || 'file')).trim();
+  base = base.replace(/[\0\r\n]/g, '').replace(/[/\\]/g, '_').replace(/\.\.+/g, '_');
+  if (!base || base === '.' || base === '..') base = 'file';
+  return base;
+}
+
 // AI 批改新上传图片：ai- 前缀标识为本功能独有，删除任务时可安全清理，
 // 不会误删从考试记录复用的原图（沿用现有 uploads/ 磁盘存储风格）
 const storage = multer.diskStorage({
@@ -17,7 +25,7 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, 'ai-' + uniqueSuffix + '-' + file.originalname);
+    cb(null, 'ai-' + uniqueSuffix + '-' + sanitizeMulterFilename(file.originalname));
   }
 });
 // 图片格式白名单：iPhone 默认拍出的是 HEIC，这类文件模型端无法识别、浏览器也预览不了，

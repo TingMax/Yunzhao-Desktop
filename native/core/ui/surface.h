@@ -261,6 +261,7 @@ private:
     unsigned glassGen_ = 0;  // of the panel last published
     bool glassPending_ = false; // published since the last content frame
     bool presentPending_ = false; // one content buffer awaiting its glass; input stays responsive
+    double presentPendingMs_ = 0; // when presentPending_ became true; escape if glass never answers
     std::optional<RECT> nextResize_;
     bool releaseResize_ = false;
     unsigned presentGen_ = 0;

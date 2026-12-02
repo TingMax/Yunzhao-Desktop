@@ -1000,8 +1000,12 @@ void DesktopWidgets::Load()
                 WidgetKind k;
                 if (!ParseKind(std::wstring(e.GetNamedString(L"kind", L"")), k))
                     continue;
-                if (k == WidgetKind::Notes || k == WidgetKind::Reminders || k == WidgetKind::Photos)
+                // Retired kinds stay in the file until a real migration removes them.
+                // Skipping them here used to drop notes/reminders/photos on the next Save.
+                if (k == WidgetKind::Notes || k == WidgetKind::Reminders || k == WidgetKind::Photos) {
+                    unplaced_.emplace_back(e.Stringify());
                     continue;
+                }
                 WidgetContent content;
                 content.text = e.GetNamedString(L"text", L"");
                 content.folder = e.GetNamedString(L"folder", L"");
@@ -1015,6 +1019,7 @@ void DesktopWidgets::Load()
                             continue;
                         json::JsonObject io = iv.GetObject();
                         Reminder item{std::wstring(io.GetNamedString(L"text", L"")), io.GetNamedBoolean(L"done", false),
+                                      std::wstring(io.GetNamedString(L"progress", L"")),
                                       int(io.GetNamedNumber(L"year", 0)), int(io.GetNamedNumber(L"month", 0)),
                                       int(io.GetNamedNumber(L"day", 0))};
                         item.pri = std::clamp(int(io.GetNamedNumber(L"pri", 0)), 0, 3);
@@ -1161,7 +1166,11 @@ void DesktopWidgets::Load()
                 }
             }
         } else {
-            Log(L"widgets: %s is not valid, starting afresh", LayoutPath().c_str());
+            // Leave a corrupt file alone; overwriting it with defaults destroyed layouts.
+            Log(L"widgets: %s is not valid; keeping the file and using an empty layout until the next edit",
+                LayoutPath().c_str());
+            PublishTodos();
+            return;
         }
     }
     if (!read) { // first run: a column of widgets at the top left, as macOS starts
@@ -1280,6 +1289,7 @@ void DesktopWidgets::Save() const
                 json::JsonObject io;
                 io.SetNamedValue(L"text", json::JsonValue::CreateStringValue(r.text));
                 io.SetNamedValue(L"done", json::JsonValue::CreateBooleanValue(r.done));
+                io.SetNamedValue(L"progress", json::JsonValue::CreateStringValue(r.progress));
                 if (r.year) {
                     io.SetNamedValue(L"year", json::JsonValue::CreateNumberValue(r.year));
                     io.SetNamedValue(L"month", json::JsonValue::CreateNumberValue(r.month));
@@ -1369,6 +1379,8 @@ void DesktopWidgets::Save() const
 
 void DesktopWidgets::PublishTodos() const
 {
+    // Progress text is edited in the calendar app (SQLite), not on the desktop widget.
+    // Do not publish an empty progress field here — that was a fake contract for the island.
     json::JsonArray items;
     for (const auto& w : widgets_) {
         if (w->kind != WidgetKind::Calendar)
@@ -1562,6 +1574,37 @@ bool HostedCalendarAlive()
     return found;
 }
 
+void KillYunzhaoNoteTree()
+{
+    // Electron keeps several YunzhaoNote.exe processes; a single PID kill leaves
+    // orphans that HostedCalendarAlive then treats as "already running".
+    for (int round = 0; round < 6; ++round) {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE)
+            return;
+        bool found = false;
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        if (Process32FirstW(snap, &entry)) {
+            do {
+                if (_wcsicmp(entry.szExeFile, L"YunzhaoNote.exe") != 0)
+                    continue;
+                found = true;
+                HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID);
+                if (process) {
+                    TerminateProcess(process, 0);
+                    WaitForSingleObject(process, 1000);
+                    CloseHandle(process);
+                }
+            } while (Process32NextW(snap, &entry));
+        }
+        CloseHandle(snap);
+        if (!found)
+            return;
+        Sleep(120);
+    }
+}
+
 void StartHostedCalendar()
 {
     if (HostedCalendarAlive())
@@ -1587,7 +1630,7 @@ void StartHostedCalendar()
         // YUNZHAO_ACCOUNT_ID. ShellExecuteW does not reliably hand the parent's
         // environment to the child, and without the id it fell back to the unscoped
         // database and looked like every note had gone. CreateProcessW with an
-        // explicit environment always carries it.
+        // explicit Unicode environment always carries it.
         std::wstring accountId = ReadTextFile(SettingsPath().substr(0, SettingsPath().find_last_of(L'\\')) + L"\\account.json");
         std::wstring id;
         {
@@ -1597,13 +1640,16 @@ void StartHostedCalendar()
         }
         std::wstring command = L"\"" + packaged + L"\"";
         std::wstring env;
-        for (wchar_t* p = GetEnvironmentStringsW(); p && *p;) {
-            std::wstring entry(p);
-            p += entry.size() + 1;
-            if (entry.rfind(L"YUNZHAO_ACCOUNT_ID=", 0) == 0)
-                continue;
-            env += entry;
-            env.push_back(L'\0');
+        if (wchar_t* block = GetEnvironmentStringsW()) {
+            for (wchar_t* p = block; p && *p;) {
+                std::wstring entry(p);
+                p += entry.size() + 1;
+                if (entry.rfind(L"YUNZHAO_ACCOUNT_ID=", 0) == 0)
+                    continue;
+                env += entry;
+                env.push_back(L'\0');
+            }
+            FreeEnvironmentStringsW(block);
         }
         env.push_back(L'\0');
         if (!id.empty()) {
@@ -1617,12 +1663,13 @@ void StartHostedCalendar()
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, env.data(), calendarDir.c_str(), &si, &pi)) {
+        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT, env.data(),
+                           calendarDir.c_str(), &si, &pi)) {
             if (pi.hThread) CloseHandle(pi.hThread);
             if (pi.hProcess) CloseHandle(pi.hProcess);
             return;
         }
-        ShellExecuteW(nullptr, L"open", packaged.c_str(), nullptr, calendarDir.c_str(), SW_SHOWNORMAL);
+        Log(L"widgets: CreateProcessW for calendar failed (%lu); not falling back without the account id", GetLastError());
         return;
     }
     std::wstring script = resolve(folder + L"\\..\\..\\..\\tools\\yunzhao-note.ps1");
@@ -1636,32 +1683,10 @@ void StartHostedCalendar()
 
 void StopHostedCalendar()
 {
+    KillYunzhaoNoteTree();
     wchar_t base[MAX_PATH]{};
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH))
-        return;
-    std::wstring path = std::wstring(base) + L"\\Yunzhao\\yunzhao-hwnd.txt";
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    unsigned long long value = 0;
-    if (file != INVALID_HANDLE_VALUE) {
-        char buf[64]{};
-        DWORD got = 0;
-        ReadFile(file, buf, sizeof(buf) - 1, &got, nullptr);
-        CloseHandle(file);
-        value = _strtoui64(buf, nullptr, 10);
-    }
-    HWND note = reinterpret_cast<HWND>(static_cast<uintptr_t>(value));
-    DWORD pid = 0;
-    if (value && IsWindow(note))
-        GetWindowThreadProcessId(note, &pid);
-    if (pid && pid != GetCurrentProcessId()) {
-        HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
-        if (process) {
-            TerminateProcess(process, 0);
-            WaitForSingleObject(process, 2000);
-            CloseHandle(process);
-        }
-    }
-    DeleteFileW(path.c_str());
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH))
+        DeleteFileW((std::wstring(base) + L"\\Yunzhao\\yunzhao-hwnd.txt").c_str());
 }
 
 } // namespace

@@ -69,6 +69,8 @@
                 <ListViewItem Tag="4" AutomationProperties.Name="组件"><local:NavLabel Glyph="&#xE8A9;" Text="组件" /></ListViewItem>
                 <ListViewItem Tag="16" AutomationProperties.Name="日历"><local:NavLabel Glyph="&#xE787;" Text="日历" /></ListViewItem>
                 <ListViewItem Tag="5" AutomationProperties.Name="灵动岛"><local:NavLabel Glyph="&#xEC4A;" Text="灵动岛" /></ListViewItem>
+                <ListViewItem Tag="18" AutomationProperties.Name="台前调度"><local:NavLabel Glyph="&#xE8A7;" Text="台前调度" /></ListViewItem>
+                <ListViewItem Tag="17" AutomationProperties.Name="桌面宠物"><local:NavLabel Glyph="&#xE7BA;" Text="桌面宠物" /></ListViewItem>
                 <ListViewItem Tag="15" AutomationProperties.Name="教师工作台"><local:NavLabel Glyph="&#xE7BE;" Text="教师工作台" /></ListViewItem>
                 <ListViewItem Tag="6" AutomationProperties.Name="显示器"><local:NavLabel Glyph="&#xE7F4;" Text="显示器" /></ListViewItem>
                 <ListViewItem Tag="7" AutomationProperties.Name="系统"><local:NavLabel Glyph="&#xE770;" Text="系统" /></ListViewItem>
@@ -538,14 +540,16 @@
                         <TextBlock Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" Text="壁纸导入、节假日下载、查看日志、恢复默认和清空待办仍在日历自己的设置里完成，那些操作要打开文件或确认对话框。" />
                             </StackPanel>
                         </Border>
-                        <StackPanel x:Name="CalendarGallery" Visibility="Collapsed" />
-                        <TextBlock x:Name="CalendarHint" Visibility="Collapsed" />
+                        <TextBlock Text="添加到桌面" Style="{StaticResource SectionStyle}" />
+                        <StackPanel x:Name="CalendarGallery" Spacing="10" />
+                        <TextBlock x:Name="CalendarHint" Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap"
+                                   Text="按住拖到桌面上。桌面上已经有的不会再放一个" />
                     </StackPanel>
 
-                    <!-- ==== Stage Manager: the desktop with its strip, cards that swap when clicked ==== -->
-                    <StackPanel x:Name="MainStage" Visibility="Collapsed" Spacing="10">
+                    <!-- ==== Dynamic Island: settings are written straight to focusd-island. ==== -->
+                    <StackPanel x:Name="MainIsland" Visibility="Collapsed" Spacing="10">
                         <TextBlock Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap"
-                                   Text="分组和灵动岛原来的设置相同。改动直接写给灵动岛，这一页打开时不再另开窗口。" />
+                                   Text="改动直接写给灵动岛，这一页打开时不再另开窗口。" />
                         <StackPanel Spacing="8">
                             <local:SegmentTrack x:Name="IslandCategories" HorizontalAlignment="Left">
                                 <RadioButton GroupName="islandpage" Content="通用" Tag="general" Style="{StaticResource SegmentStyle}" Checked="OnIslandCategoryChecked" IsChecked="True" />
@@ -562,17 +566,32 @@
                         <Border Style="{StaticResource TileStyle}">
                             <StackPanel x:Name="IslandPage" Spacing="10" />
                         </Border>
-                        <Border x:Name="IslandHost" Height="0" Visibility="Collapsed" />
-                        <Border x:Name="StagePreview" Height="0" Visibility="Collapsed" SizeChanged="OnStagePreviewSizeChanged">
+                        <Border x:Name="IslandHost" MinHeight="120" Visibility="Visible" />
+                    </StackPanel>
+
+                    <!-- ==== Stage Manager: the desktop with its strip, cards that swap when clicked ==== -->
+                    <StackPanel x:Name="MainStage" Visibility="Collapsed" Spacing="10">
+                        <TextBlock Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap"
+                                   Text="前面的应用留在舞台上，其余收进侧边条。右侧检查器开关台前调度。" />
+                        <Border x:Name="StagePreview" Height="300" CornerRadius="28" SizeChanged="OnStagePreviewSizeChanged">
                             <Grid>
                                 <Canvas x:Name="StageCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
                                 <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
-                        <Grid Visibility="Collapsed">
+                        <Grid>
                             <TextBlock x:Name="StageCaption" Style="{StaticResource FootnoteStyle}" VerticalAlignment="Center" Margin="4,0,0,0" />
                             <Button x:Name="StageReplay" Content="演示切换" Click="OnStageReplay" HorizontalAlignment="Right" />
                         </Grid>
+                    </StackPanel>
+
+                    <!-- ==== Desktop pet: settings are written straight to the pet process. ==== -->
+                    <StackPanel x:Name="MainPet" Visibility="Collapsed" Spacing="10">
+                        <TextBlock Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap"
+                                   Text="桌宠是独立运行的程序，改动直接写给它，这一页打开时不再另开窗口。" />
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel x:Name="PetPage" Spacing="10" />
+                        </Border>
                     </StackPanel>
 
                     <!-- ==== Displays: controls are declared here; code only binds the data. ==== -->
@@ -832,6 +851,8 @@
                                         </local:SegmentTrack>
                                 </StackPanel>
                                 <local:SliderTile x:Name="BarRevealDelay" />
+                                <TextBlock Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                                           Text="隐藏时，鼠标必须落到显示器最下面的那条边上，并停住上面设定的时间，任务栏才会升起。只在靠近底部的位置经过或停留都不会唤起；离开这条边会立即取消计时。" />
                                 <local:SliderTile x:Name="BarHideDelay" />
                             </StackPanel>
                             <StackPanel x:Name="DockLayout">
@@ -895,8 +916,8 @@
                         <StackPanel x:Name="SideNotify" Style="{StaticResource InspectorPageStyle}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="任务栏" Style="{StaticResource SectionStyle}" />
-                                <local:ToggleTile x:Name="NotificationsSwitch" Title="通知按钮" SwitchName="显示通知按钮" Toggled="OnBarContentToggled" Flat="True" Visibility="Collapsed" />
-                                <TextBlock Text="通知显示在屏幕顶部的灵动岛上，任务栏不再放通知按钮。" Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" />
+                                <local:ToggleTile x:Name="NotificationsSwitch" Title="通知按钮" SwitchName="显示通知按钮" Toggled="OnBarContentToggled" Flat="True" />
+                                <TextBlock Text="打开后任务栏显示铃铛，用来打开通知中心；关闭只藏按钮，不关闭通知来源。通知也可出现在灵动岛上。" Style="{StaticResource RowNoteStyle}" TextWrapping="Wrap" />
                             </StackPanel>
                             <StackPanel>
                                 <Grid>

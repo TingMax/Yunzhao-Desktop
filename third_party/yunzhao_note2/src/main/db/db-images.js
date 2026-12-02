@@ -512,8 +512,12 @@ export async function purgeNoteAndFiles(noteId) {
   if (!Number.isInteger(parsedNoteId) || parsedNoteId <= 0) throw new Error('无效的待办 ID')
 
   const db = getDb()
-  const note = db.prepare('SELECT id FROM notes WHERE id = ?').get(parsedNoteId)
+  const note = db
+    .prepare('SELECT id, is_deleted FROM notes WHERE id = ?')
+    .get(parsedNoteId)
   if (!note) return false
+  // Permanent delete is only for already soft-deleted notes; active rows stay in the recycle path.
+  if (!note.is_deleted) throw new Error('只能彻底删除已删除的待办')
 
   const attachments = db
     .prepare('SELECT file_path FROM note_attachments WHERE note_id = ? ORDER BY id ASC')
@@ -526,7 +530,9 @@ export async function purgeNoteAndFiles(noteId) {
     }
 
     db.transaction(() => {
-      const deleted = db.prepare('DELETE FROM notes WHERE id = ?').run(parsedNoteId)
+      const deleted = db
+        .prepare('DELETE FROM notes WHERE id = ? AND is_deleted = 1')
+        .run(parsedNoteId)
       if (deleted.changes !== 1) throw new Error('待办记录已发生变化')
     })()
   } catch (error) {

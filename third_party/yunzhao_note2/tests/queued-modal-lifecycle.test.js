@@ -184,4 +184,16 @@ describe('queued modal lifecycle', () => {
     expect(first.visible.value).toBe(true)
     expect(second.visible.value).toBe(false)
   })
+
+  it('force-releases a ticket when the shell unmounts while still requested', async () => {
+    const a = ref(true),
+      b = ref(true)
+    const first = mount(a, { external: true }),
+      second = mount(b)
+    await nextTick()
+    expect([first.visible.value, second.visible.value]).toEqual([true, false])
+    first.finishLeave({ force: true })
+    await nextTick()
+    expect(second.visible.value).toBe(true)
+  })
 })

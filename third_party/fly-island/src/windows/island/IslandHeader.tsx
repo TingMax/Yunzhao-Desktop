@@ -79,7 +79,10 @@ export function IslandHeader({
   // Translation has one while it is on, also when it opens in its own window.
   const dots = pageOrder.filter((dot) => (dot === "translation" ? onOpenTranslator !== null : features[dot]));
   const dotLabels: Record<PageDot, string> = {
+    todo: t.island.todoList,
     music: t.island.music,
+    clipboard: t.island.clipboardHistory,
+    shelf: t.island.shelf,
     vault: t.island.pageNames.vault,
     translation: t.translator.title,
   };
@@ -149,7 +152,7 @@ export function IslandHeader({
                 draggingDot === dot ? "dot-button--dragging" : "",
               ].filter(Boolean).join(" ")}
               type="button"
-              aria-label={dotLabels[dot]}
+              aria-label={dot === "todo" && updatePending ? t.island.todoListWithUpdate : dotLabels[dot]}
               aria-current={page === dot ? "page" : undefined}
               data-tip={t.island.pageNames[dot]}
               {...dotProps(dot)}

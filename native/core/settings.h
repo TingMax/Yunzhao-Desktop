@@ -42,7 +42,7 @@ struct Settings {
     bool showClock = true;
     bool showTray = true;
     bool showStatus = true;
-    bool showNotifications = false; // the bell is gone; notices go to the island
+    bool showNotifications = false; // bell on the bar; opens the notification centre
     bool showRunning = true;
     std::wstring textColor = L"auto"; // auto | light | dark
     // When the bar steps out of the way: never | fullscreen (a maximized or full-screen app is in

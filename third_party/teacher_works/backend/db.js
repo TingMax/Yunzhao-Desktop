@@ -499,14 +499,42 @@ async function initClassDb(db) {
     await db.run("INSERT INTO settings (key, value) VALUES ('teacher_name', '陈老师')");
   }
 
-  // 插入默认登录配置（轻量级方案：明文存储，首次启动默认 admin / admin123）
+  // 登录账号：首次启动生成随机初始密码（scrypt 哈希），写入初始密码文件供本机读取一次。
+  // 不再使用明文 admin123 回退。
+  const { hashPassword, isHashed, randomPassword } = require('./auth-crypto');
   const existingAuthUser = await db.get("SELECT key FROM settings WHERE key = 'auth_username'");
   if (!existingAuthUser) {
     await db.run("INSERT INTO settings (key, value) VALUES ('auth_username', 'admin')");
   }
-  const existingAuthPwd = await db.get("SELECT key FROM settings WHERE key = 'auth_password'");
+  const existingAuthPwd = await db.get("SELECT key, value FROM settings WHERE key = 'auth_password'");
   if (!existingAuthPwd) {
-    await db.run("INSERT INTO settings (key, value) VALUES ('auth_password', 'admin123')");
+    const initial = randomPassword(12);
+    const hashed = await hashPassword(initial);
+    await db.run("INSERT INTO settings (key, value) VALUES ('auth_password', ?)", [hashed]);
+    const initialPath = path.join(path.dirname(dbPath), '.initial-admin-password');
+    try {
+      fs.writeFileSync(initialPath, initial + '\n', { encoding: 'utf8', mode: 0o600 });
+      console.log(`[auth] 初始管理员密码已写入 ${initialPath}（登录后请立即修改）`);
+    } catch (err) {
+      console.error('[auth] 无法写入初始密码文件:', err.message);
+      console.log(`[auth] 初始管理员密码: ${initial}`);
+    }
+  } else if (existingAuthPwd.value && !isHashed(existingAuthPwd.value)) {
+    // 迁移旧明文密码为 scrypt；若仍是默认 admin123，换成随机密码并作废明文默认。
+    let plain = existingAuthPwd.value;
+    if (plain === 'admin123') {
+      plain = randomPassword(12);
+      const initialPath = path.join(path.dirname(dbPath), '.initial-admin-password');
+      try {
+        fs.writeFileSync(initialPath, plain + '\n', { encoding: 'utf8', mode: 0o600 });
+        console.log(`[auth] 已废弃默认 admin123，新初始密码写入 ${initialPath}`);
+      } catch (err) {
+        console.error('[auth] 无法写入初始密码文件:', err.message);
+        console.log(`[auth] 新初始管理员密码: ${plain}`);
+      }
+    }
+    const hashed = await hashPassword(plain);
+    await db.run("UPDATE settings SET value = ? WHERE key = 'auth_password'", [hashed]);
   }
 
   // 初始化年级信息（入学年份、当前年级），仅首次初始化时插入

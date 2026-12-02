@@ -157,8 +157,9 @@ void DesktopBackdrop::Update(const std::wstring& mode)
                 StopWallpaper();
             } else {
                 retryMs_ = ClockMs() + kRetryMs;
-                if (!worker_.joinable())
-                    StartWallpaper(); // meanwhile, the wallpaper files
+                // StartWallpaper reaps a finished worker; gating on !joinable() left a
+                // stopped-but-still-joined thread blocking every fallback restart.
+                StartWallpaper(); // meanwhile, the wallpaper files
             }
         }
         if (session_) {

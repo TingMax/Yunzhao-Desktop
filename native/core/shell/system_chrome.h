@@ -1,13 +1,13 @@
 // The parts of Windows' own shell that Yunzhao can stand in for, hidden on the
-// user's request (both settings are off by default): the system taskbar
-// (Shell_TrayWnd and the secondary ones are hidden while Yunzhao runs, and set
-// to auto-hide so they leave no gap) and the system's notification banners
-// (Do Not Disturb through the shell's QuietHoursSettings service: the
-// notifications still reach the notification centre, where the listener reads
-// them for Yunzhao's cards). Everything is put back when the setting is turned
-// off or Yunzhao exits; what was changed is kept in system.json, so a run that
-// did not end cleanly is undone by the next start, or at once by the guard
-// (`Yunzhao.exe --guard`, main.cpp) that watches a run hiding them.
+// user's request: the system taskbar (Shell_TrayWnd and the secondary ones are
+// hidden while Yunzhao runs, and set to auto-hide so they leave no gap; default
+// hideTaskbar is on) and the system's notification banners (Do Not Disturb
+// through the shell's QuietHoursSettings service: the notifications still reach
+// the notification centre, where the listener reads them for Yunzhao's cards;
+// default hideBanners follows settings). Everything is put back when the setting
+// is turned off or Yunzhao exits; what was changed is kept in system.json, so a
+// run that did not end cleanly is undone by the next start, or at once by the
+// guard (`Yunzhao.exe --guard`, main.cpp) that watches a run hiding them.
 #pragma once
 
 #include <windows.h>
@@ -43,6 +43,9 @@ public:
     static bool UndoLeftover();
     // The taskbars shown, nothing else changed (Yunzhao is not responding).
     static void ShowTaskbarsNow();
+    // Hung core: show Explorer's tray, clear auto-hide we own, and hide our bar
+    // windows so they stop eating the bottom edge.
+    static void RestoreTaskbarsForHang();
 
 private:
     void HideTaskbars();
@@ -52,6 +55,7 @@ private:
 
     std::atomic_bool taskbarHidden_ = false; // also cleared by a crashing worker
     std::atomic_bool autoHideOurs_ = false; // Yunzhao switched the taskbar to auto-hide
+    std::atomic_bool userHadAutoHide_ = false; // Explorer already auto-hid when we started
     bool quietOurs_ = false;
     bool exiting_ = false;
     HWINEVENTHOOK hook_ = nullptr;

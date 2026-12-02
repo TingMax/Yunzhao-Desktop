@@ -458,6 +458,7 @@ const sourceReadDefinitions = {
     'src/renderer/src/components/system/SettingsPanel.vue'
   ],
   'recent-local-day-range': ['src/renderer/src/components/list/SearchBox.vue'],
+  'cloud-sync': ['src/main/cloud-sync.js'],
   'security-hardening': [
     'package.json',
     'electron-builder.yml',
@@ -1110,6 +1111,10 @@ const reviewedScopes = Object.freeze({
     features: ['relative-now-picker']
   },
   'tests/month-event-bar.test.js': { contracts: ['C-009'], features: ['month-event-bar'] },
+  'tests/calendar-p2-progress-lifecycle.test.js': {
+    contracts: ['C-004', 'C-009'],
+    features: ['month-event-bar', 'note-list-motion']
+  },
   'tests/native-edge-monitor-source.test.js': {
     contracts: ['C-007'],
     features: ['native-edge-monitor-source']
@@ -1129,6 +1134,10 @@ const reviewedScopes = Object.freeze({
   'tests/recent-local-day-range.test.js': {
     contracts: ['C-009'],
     features: ['recent-local-day-range']
+  },
+  'tests/cloud-sync.test.js': {
+    contracts: ['C-002', 'C-012'],
+    features: ['cloud-sync']
   },
   'tests/security-hardening.test.js': { contracts: ['C-012'], features: ['security-hardening'] },
   'tests/settings-panel-density.test.js': {
@@ -1689,6 +1698,7 @@ const extraSourceDependencies = {
     'tests/fixtures/image-preview-budget/still.webp'
   ],
   'tests/database-runtime-db.mjs': ['src/main/db/db-migration-backup.js'],
+  'tests/cloud-sync.test.js': ['src/main/cloud-sync.js'],
   'tests/attachment-reset-recovery.test.js': [
     'src/main/db/attachment-recovery.js',
     'src/main/db/attachment-recovery-report.js'
@@ -2506,6 +2516,17 @@ const extraSourceDependencies = {
     'src/renderer/src/components/month/MonthWorkspace.vue',
     'src/renderer/src/composables/useNoteStatusActions.js',
     'src/renderer/src/composables/useCalendarWorkspacePreferences.js'
+  ],
+  'tests/calendar-p2-progress-lifecycle.test.js': [
+    'src/renderer/src/components/note/NoteResultDialog.vue',
+    'src/renderer/src/components/list/NoteList.vue',
+    'src/renderer/src/components/list/SearchResultCard.vue',
+    'src/renderer/src/components/list/StatusRing.vue',
+    'src/renderer/src/components/month/MonthCalendarGrid.vue',
+    'src/renderer/src/components/month/MonthEventBar.vue',
+    'src/renderer/src/components/month/MonthWorkspace.vue',
+    'src/main/db/db-notes.js',
+    'src/main/db/db-images.js'
   ],
   'tests/weather-manual-refresh.test.js': [
     'src/renderer/src/components/system/SettingsPanel.vue',

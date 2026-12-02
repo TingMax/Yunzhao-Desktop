@@ -28,7 +28,7 @@
 | `startStatus` | bool | | true | 开始菜单底部胶囊里的网络、音量和电池按钮 |
 | `startSize` | string | `small` / `medium` / `large` | 无 | 开始菜单的大小（设置中心 › 任务栏 › 开始菜单，或在菜单里拖握把、右键选择）。没有这一项时沿用 `start.json` 里的大小，Core 启动时把它写进来 |
 | `showStatus` | bool | | true | 状态环与控制中心入口 |
-| `showNotifications` | bool | | true | 通知入口；关闭入口不关闭通知来源 |
+| `showNotifications` | bool | | false | 通知入口（铃铛）；默认关闭；关闭入口不关闭通知来源 |
 | `textColor` | string | `auto` / `light` / `dark` | `auto` | 文字颜色；`auto` 按玻璃下方的实际亮度选择 |
 | `autoHide` | string | `never` / `fullscreen` / `always` | `fullscreen` | 栏的显示方式：常驻；全屏时隐藏（有最大化、全屏或分屏铺满屏幕的窗口时滑出屏幕，前面再开小窗口也不出来）；一直隐藏。隐藏时，指针移到栏下方的屏幕底边栏就出现，离开后收回 |
 | `statusStyle` | string | `ring` / `icons` | `ring` | 状态栏的样子：Wi-Fi 外面一圈电量或音量的圆环；或者像 Windows 任务栏那样并排的网络、音量、电池三个图标（自绘，跟随字色）。点按都打开控制中心 |
@@ -39,6 +39,8 @@
 | `showRunning` | bool | | true | 显示未固定但正在运行的应用 |
 | `dockDisplayMode` | string | `primary` / `follow` / `fixed` / `all` | `primary` | 仅主屏；单个 Dock 在其他屏幕底边停留后唤出（只有接了两块以上屏幕时才查看指针）；固定屏幕；或每个扩展显示器常驻一条任务栏 |
 | `dockDisplayDelay` | number | 100–2000 ms | 450 | 跨屏唤出的连续停留时间；拖动图标、文件或使用弹出面板时不切屏 |
+| `barRevealDelay` | number | 200–5000 ms | 1000 | 指针停在屏幕底边后，栏出现前的停留时间 |
+| `barHideDelay` | number | 200–5000 ms | 2000 | 指针离开后，栏收回前的停留时间 |
 | `dockDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `fixed` 模式的目标；空值跟随系统主屏；断开后临时使用主屏，保留 ID 供重连恢复 |
 | `desktopDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | 小组件与台前调度的屏幕，独立于 Dock；空值跟随系统主屏；切换前恢复原屏幕中台前调度收起的窗口 |
 | `taskbarApps` | string | `all` / `primaryAndWindow` / `window` | `all` | 运行中的应用分别显示在所有任务栏、系统主屏和窗口所在屏、或仅窗口所在屏；固定应用保留，运行标记和预览只使用符合规则的窗口 |
@@ -55,15 +57,33 @@
 | `widgetsOnRight` | bool | | false | 小组件逻辑网格从右侧排布；切换时镜像现有列，不改写 `widgets.json` |
 | `widgetBackdrop` | string | `desktop` / `wallpaper` | `desktop` | 小组件玻璃的背景：实时抓取桌面窗口，或直接读取壁纸图片（省电）；都不含上层窗口（D38） |
 | `widgetMaterial` | string | `glass` / `dusk` / `color` | `glass` | 小组件的材质：任务栏的玻璃（墨色随玻璃变化）；暮色（同一块玻璃压上 22% 的黑，文字与图标全白，单色）；原色（不渲染玻璃，不透明的白底与浅色模式强调色，天气小组件为随天气变化的天空渐变） |
+| `calendarDateSize` | number | 12–36 DIP | 20 | 周视图与月视图日期字号 |
+| `timetableDateSize` | number | 16–48 DIP | 24 | 课程表标题日期字号 |
+| `timetableBadgeScale` | number | 0.4–1.6 | 0.7 | 课程表日期徽标相对原圆的缩放 |
+| `calendarEdgeHide` | bool | | true | 日历贴在显示器边缘时，标题栏图标可把它完全藏到该边外；不会自行藏起 |
+| `calendarDockMs` | number | 80–1200 ms | 380 | 日历自身收起与展开的时长 |
+| `islandOn` | bool | | false | 屏幕顶部中央的灵动岛 |
+| `islandTop` | number | 0–240 DIP | 12 | 岛距显示器顶边的距离 |
+| `islandWidth` | number | 80–560 DIP | 180 | 岛宽度 |
+| `islandHeight` | number | 28–140 DIP | 40 | 岛高度 |
+| `islandText` | string | 最长 80 | `""` | 岛上文字；空则显示时钟 |
 | `stageManager` | bool | | false | 台前调度：前台应用留在屏幕中间，其他应用的窗口先在后台拍下画面，再最小化（不激活），画面斜立在屏幕一侧；打开时桌面小组件排到台前调度的另一侧（Core 从栏上打开时同时写入 `widgetsOnRight`）；关闭或 Core 退出时全部恢复。Core 把收起的窗口记在 `%LOCALAPPDATA%\Yunzhao\stage.json`（窗口句柄、应用键与分组），异常退出后再次启动时接回仍处于最小化的窗口 |
 | `stageOnRight` | bool | | false | 台前调度的窗口放在屏幕右侧；默认左侧 |
 | `stageAutoHide` | bool | | false | 悬停弹出：台前调度平时隐藏，指针碰到那一侧的屏幕边缘时才滑出；默认常驻：压在侧边位置上的普通窗口来到前台时挪到旁边；窗口最大化、被拖到上面或应用铺满整个屏幕时让开（指针碰到屏幕边缘时滑出） |
 | `stageMinimize` | bool | | false | 窗口最小化到台前调度：前面的窗口最小化后，它的画面直接飞进一侧的卡片（不播放系统的最小化动画），点卡片换回前面；默认关闭（最小化的窗口不进台前调度） |
-| `hideTaskbar` | bool | | false | Yunzhao 运行时隐藏系统任务栏（并设为自动隐藏），关闭或退出时恢复（D37）。隐藏期间另有一个看护进程（`Yunzhao.exe --guard <pid>`）：Yunzhao 无论怎样结束（崩溃、被结束进程），它都立刻还原任务栏、自动隐藏设置和请勿打扰；Yunzhao 约 15 秒无响应时先显示任务栏 |
+| `hideTaskbar` | bool | | true | Yunzhao 运行时隐藏系统任务栏（并设为自动隐藏），关闭或退出时恢复（D37）。默认开启：两套任务栏重叠时都不好用。隐藏期间另有一个看护进程（`Yunzhao.exe --guard <pid>`）：Yunzhao 无论怎样结束（崩溃、被结束进程），它都立刻还原任务栏、自动隐藏设置和请勿打扰；Yunzhao 约 15 秒无响应时先显示任务栏 |
 | `hideBanners` | bool | | false | 打开“请勿打扰”（仅闹钟）去掉系统横幅，通知仍显示为 Yunzhao 卡片；关闭或退出时恢复（D37） |
-| `winKeyStart` | bool | | false | 单独按下 Win 键时打开 Yunzhao 的开始菜单，Windows 的开始菜单不出现。低级键盘钩子在单独的线程上先扣下 Win 键：后面跟了别的键（Win + E 等）就把两个键一起交给 Windows，单独松开则 Windows 始终没有收到它。前台是管理员权限的窗口时（补发的按键送不进去）不拦截。Win + L 由系统在钩子之前处理，不受影响。需要打开 `bar` |
-| `winNumbers` | bool | | false | Win + 1…9、0 打开栏上第 1…10 个应用，和点按它一样（没开就启动，开着就切换过去）。与 `winKeyStart` 共用同一个键盘钩子；只开这一项时，单独按 Win 仍交给 Windows。带 Shift、Ctrl、Alt 的组合照常交给 Windows。需要打开 `bar` |
+| `winKeyStart` | bool | | false | 单独按下 Win 键时打开 Yunzhao 的开始菜单，Windows 的开始菜单不出现。低级键盘钩子在单独的线程上先扣下 Win 键：后面跟了别的键（Win + E 等）就把两个键一起交给 Windows，单独松开则 Windows 始终没有收到它。前台是管理员权限的窗口时（补发的按键送不进去）不拦截。Win + L 由系统在钩子之前处理，不受影响。需要打开 `bar`。设置中心目前按产品策略强制关闭并禁用开关 |
+| `winNumbers` | bool | | false | Win + 1…9、0 打开栏上第 1…10 个应用，和点按它一样（没开就启动，开着就切换过去）。与 `winKeyStart` 共用同一个键盘钩子；只开这一项时，单独按 Win 仍交给 Windows。带 Shift、Ctrl、Alt 的组合照常交给 Windows。需要打开 `bar`。设置中心目前按产品策略强制关闭并禁用开关 |
 | `startOnLogin` | bool | | true | 当前用户开机自启：任务计划程序里当前用户的登录任务 `Yunzhao Startup-<SID>`（登录时随会话启动，不在 Explorer 的 Run 项队列里排队）；注册失败时退回 HKCU 的 Run 项。正式安装每次启动时，若此值为开且 Run 项没有在任务管理器里被关闭，就把旧版本的 Run 项换成登录任务；开发构建不修改开机项 |
+| `showLaunchpad` | bool | | true | 栏上 Logo 旁的 Launchpad 入口 |
+| `launchpadMaterial` | string | `bar` / `tint` | `bar` | Launchpad 材质：跟任务栏玻璃，或玻璃上再压一层黑纱 |
+| `launchpadLayout` | string | `window` / `fullscreen` | `window` | Launchpad 布局：居中窗口或全屏 |
+| `showFolderStacks` | bool | | false | 托盘左侧的文件夹栈入口 |
+| `folderStackLayout` | string | `fan` / `column` | `fan` | 文件夹栈展开方式 |
+| `folderStackMax` | number | 4–24 | 8 | 每个栈最多显示的项目数 |
+| `folderStacks` | string[] | 最多 32 | `[]` | 文件夹路径 |
+| `folderStackFiles` | string[] | 最多 32 | `[]` | 文件路径 |
 | `pins` | array | | 见下 | 固定的应用，按顺序显示 |
 
 `pins` 的每一项：`{"name": "显示名", "path": ".lnk / .exe 路径，可空", "args": "附加参数，可空", "aumid": "AppUserModelID，可空", "multipleWindows": false}`。`multipleWindows` 可省略，浏览器与 Windows 文件管理器默认允许新窗口，聊天、音乐及其他应用默认打开已有页面；中键与“打开新窗口”遵循此设置。浏览器仅按常用程序文件名识别（Chrome、Edge、Firefox、Brave、Opera、Vivaldi、Chromium），不扫描协议注册或按显示名推断。主窗口关闭到后台时，通过应用自己的托盘入口恢复，不强制显示隐藏窗口。识别同一应用时 `aumid` 优先，其次匹配启动器与实际程序；多个固定项共用的程序路径不作模糊归组。设置文件里**没有** `pins` 键时（首次运行），Core 导入用户当前 Windows 任务栏的固定项（`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk`），`get` 返回的 `current` / `saved` 中包含导入结果；保存后写入文件，之后不再导入。

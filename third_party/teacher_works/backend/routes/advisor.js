@@ -7,7 +7,18 @@ const xlsx = require('xlsx');
 const { getDb, getMainDb } = require('../db');
 
 // 用于 Excel 导入的内存存储上传
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 12 },
+});
+
+// Keep multer destinations under uploads/: basename + strip traversal / control chars.
+function sanitizeMulterFilename(originalname) {
+  let base = path.basename(String(originalname || 'file')).trim();
+  base = base.replace(/[\0\r\n]/g, '').replace(/[/\\]/g, '_').replace(/\.\.+/g, '_');
+  if (!base || base === '.' || base === '..') base = 'file';
+  return base;
+}
 
 // 用于请假条图片上传（保存到 uploads/ 目录）
 const leaveImageStorage = multer.diskStorage({
@@ -20,10 +31,21 @@ const leaveImageStorage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + '-' + file.originalname);
+    cb(null, uniqueSuffix + '-' + sanitizeMulterFilename(file.originalname));
   }
 });
-const leaveImageUpload = multer({ storage: leaveImageStorage });
+const leaveImageUpload = multer({
+  storage: leaveImageStorage,
+  limits: { fileSize: 10 * 1024 * 1024, files: 12 },
+});
+
+function safeUploadName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return null;
+  const base = path.basename(raw);
+  if (base !== raw || base.includes('..')) return null;
+  return base;
+}
 
 // Standard response formatter
 const sendResponse = (res, data = {}, message = 'success', code = 200) => {
@@ -924,7 +946,9 @@ router.put('/communications/:id', leaveImageUpload.array('attachments', 5), asyn
         if (existing.attachments) {
           const oldFiles = existing.attachments.split(',');
           oldFiles.forEach(file => {
-            const filePath = path.join(__dirname, '..', 'uploads', file.trim());
+            const base = safeUploadName(file);
+            if (!base) return;
+            const filePath = path.join(__dirname, '..', 'uploads', base);
             if (fs.existsSync(filePath)) {
               try { fs.unlinkSync(filePath); } catch (e) { /* 忽略删除失败 */ }
             }

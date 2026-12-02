@@ -169,6 +169,9 @@ GlassRenderer::~GlassRenderer()
 
 bool GlassRenderer::Ready()
 {
+    // A missing latency object must not wedge Ready() false forever (UI never presents).
+    if (!waitable_)
+        return ready_ = true;
     if (!ready_)
         ready_ = WaitForSingleObject(waitable_, 0) == WAIT_OBJECT_0;
     return ready_;

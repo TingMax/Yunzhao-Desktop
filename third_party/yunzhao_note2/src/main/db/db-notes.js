@@ -124,11 +124,23 @@ function normalizeQueryOffset(value) {
  * 创建与编辑使用同一时间基础：未来未开始，当前/历史允许进行中或已完成。
  * completed 的 finished_at 是实际完成时间；兼容非完成旧记录的状态时间值。
  */
+/** Next custom-sort slot for a pin group so new notes do not all land on 0 and force a full reorder. */
+function nextNoteSortOrder(isPinned) {
+  const row = getDb()
+    .prepare(
+      `SELECT MAX(sort_order) AS max_order FROM notes WHERE is_deleted = 0 AND is_pinned = ?`
+    )
+    .get(isPinned ? 1 : 0)
+  const max = Number(row?.max_order)
+  return (Number.isFinite(max) && max > 0 ? max : 0) + 65536
+}
+
 export function createNote(
   {
     content = '',
     contentColorRanges = [],
     remark = '',
+    progress = '',
     effectiveAt = null,
     status: requestedStatus,
     finishedAt: requestedFinishedAt,
@@ -138,7 +150,7 @@ export function createNote(
     notifyEnabled = 0,
     reminderChannels,
     isPinned = 0,
-    sortOrder = 0
+    sortOrder = null
   } = {},
   { allowEmptyContent = false } = {}
 ) {
@@ -157,35 +169,48 @@ export function createNote(
   })
   const { status } = schedule
   const channels =
-    status === 'initialized' ? normalizeReminderChannels(reminderChannels, notifyEnabled) : 0
-  const pendingNotification = channels ? 1 : 0
+    status === 'completed' ? 0 : normalizeReminderChannels(reminderChannels, notifyEnabled)
+  const pendingNotification = status === 'initialized' && channels ? 1 : 0
+  const pinned = isPinned ? 1 : 0
+  const explicitSortOrder = Number(sortOrder)
+  const resolvedSortOrder =
+    Number.isFinite(explicitSortOrder) && explicitSortOrder > 0
+      ? explicitSortOrder
+      : nextNoteSortOrder(pinned)
 
   const result = getDb()
     .prepare(
       `INSERT INTO notes (
-         note_type, content, content_color_ranges, remark, status, is_pinned, notify_enabled, reminder_channels,
+         note_type, content, content_color_ranges, remark, progress, status, is_pinned, notify_enabled, reminder_channels,
          effective_at, duration_days, duration_kind, finished_at, sort_order, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       noteType,
       normalizedContent,
       JSON.stringify(normalizedColorRanges),
       String(remark ?? ''),
+      String(progress ?? ''),
       status,
-      isPinned ? 1 : 0,
+      pinned,
       pendingNotification,
       channels,
       schedule.effectiveAt,
       normalizedDuration.durationDays,
       normalizedDuration.durationKind,
       schedule.finishedAt,
-      sortOrder,
+      resolvedSortOrder,
       ts,
       ts
     )
 
-  return getNoteById(result.lastInsertRowid)
+  const noteId = Number(result.lastInsertRowid)
+  // in_progress notes with system/popup/tray channels need a live round immediately;
+  // initialized notes wait for activateNotes, and force-only (bit 8) uses the daily plan.
+  if (status === 'in_progress' && (channels & 7)) {
+    enqueueReminder(noteId, schedule.effectiveAt, ts)
+  }
+  return getNoteById(noteId)
 }
 
 /**
@@ -208,19 +233,21 @@ export function createRecurringNoteSnapshot({
     throw new Error('循环待办缺少有效的计划时间')
   }
 
+  const pinned = isPinned ? 1 : 0
   const result = db
     .prepare(
       `INSERT INTO notes (
          note_type, content, status, is_pinned, notify_enabled, reminder_channels,
          effective_at, finished_at, sort_order, created_at, updated_at, from_template
-       ) VALUES ('one_time', ?, 'in_progress', ?, 0, ?, ?, ?, 0, ?, ?, 1)`
+       ) VALUES ('one_time', ?, 'in_progress', ?, 0, ?, ?, ?, ?, ?, ?, 1)`
     )
     .run(
       content,
-      isPinned ? 1 : 0,
+      pinned,
       normalizeReminderChannels(reminderChannels),
       scheduledAt,
       ts,
+      nextNoteSortOrder(pinned),
       ts,
       ts
     )
@@ -249,17 +276,19 @@ export function updateNote(id, fields = {}) {
       ? normalizeNoteTextColorRanges(old.content_color_ranges, content)
       : reconcileNoteTextColorRanges(old.content_color_ranges, old.content, content)
   const remark = fields.remark === undefined ? old.remark : String(fields.remark ?? '')
+  const progress = fields.progress === undefined ? old.progress : String(fields.progress ?? '')
   const duration = resolveNoteDurationUpdate(old, fields)
   getDb()
     .prepare(
       `UPDATE notes SET
-         content = ?, content_color_ranges = ?, remark = ?, is_pinned = ?, duration_days = ?, duration_kind = ?, sort_order = ?, updated_at = ?
+         content = ?, content_color_ranges = ?, remark = ?, progress = ?, is_pinned = ?, duration_days = ?, duration_kind = ?, sort_order = ?, updated_at = ?
        WHERE id = ?`
     )
     .run(
       content,
       JSON.stringify(contentColorRanges),
       remark,
+      progress,
       fields.is_pinned ?? old.is_pinned,
       duration.durationDays,
       duration.durationKind,
@@ -304,6 +333,7 @@ export function getNoteById(id) {
           content: note.content,
           contentColorRanges: note.content_color_ranges,
           remark: note.remark,
+          progress: note.progress,
           status: note.status,
           effectiveAt: note.effective_at,
           durationDays: note.duration_days,
@@ -400,10 +430,12 @@ export function countActiveNotes() {
 // 状态流转
 // ============================================================
 
-function transitionNote(id, targetStatus, { setEffectiveAtToNow = false } = {}) {
+function transitionNote(id, targetStatus, { setEffectiveAtToNow = false, progress } = {}) {
   const db = getDb()
   const current = db
-    .prepare('SELECT status, effective_at, finished_at FROM notes WHERE id = ? AND is_deleted = 0')
+    .prepare(
+      'SELECT status, effective_at, finished_at, progress FROM notes WHERE id = ? AND is_deleted = 0'
+    )
     .get(id)
   if (!current) return null
 
@@ -421,14 +453,25 @@ function transitionNote(id, targetStatus, { setEffectiveAtToNow = false } = {}) 
     requestedStatus: targetStatus,
     currentTime: ts
   })
+  // The result of the work rides along with the status change: a tick and the sentence
+  // explaining it land in the same write, so a completed todo can never lose its outcome.
+  // Reopening keeps the old result until it is edited again.
   const result = db
     .prepare(
       `UPDATE notes
        SET status = ?, effective_at = ?, notify_enabled = 0, reminder_channels = 0,
-           finished_at = ?, updated_at = ?
+           finished_at = ?, progress = ?, updated_at = ?
        WHERE id = ? AND status = ? AND is_deleted = 0`
     )
-    .run(schedule.status, schedule.effectiveAt, schedule.finishedAt, ts, id, current.status)
+    .run(
+      schedule.status,
+      schedule.effectiveAt,
+      schedule.finishedAt,
+      progress === undefined ? String(current.progress ?? '') : String(progress ?? ''),
+      ts,
+      id,
+      current.status
+    )
 
   return result.changes === 1 ? getNoteById(id) : null
 }
@@ -438,9 +481,9 @@ export function startProgress(id) {
   return transitionNote(id, 'in_progress', { setEffectiveAtToNow: true })
 }
 
-/** in_progress → completed。 */
-export function completeNote(id) {
-  return transitionNote(id, 'completed')
+/** in_progress → completed；progress 是这次完成的结果/进度，与状态同一次写入。 */
+export function completeNote(id, progress) {
+  return transitionNote(id, 'completed', { progress })
 }
 
 /** completed → in_progress：恢复原任务，保留原生效时间与持续区间。 */
@@ -501,6 +544,7 @@ export function activateNotes() {
  * @property {string} content
  * @property {Array<{start:number,end:number,text:string,color:string}>} content_color_ranges
  * @property {string} remark
+ * @property {string} progress
  * @property {'initialized'|'in_progress'|'completed'} status
  * @property {number} is_pinned
  * @property {number} is_deleted
@@ -599,6 +643,7 @@ export function toNoteListItems(notes) {
         content: note.content,
         content_color_ranges: normalizeNoteTextColorRanges(note.content_color_ranges, note.content),
         remark: note.remark,
+        progress: note.progress ?? '',
         status: note.status,
         is_pinned: note.is_pinned,
         is_deleted: note.is_deleted,

@@ -25,11 +25,11 @@ test("the collapsed island's order, cover and the page dots load with defaults",
   assert.deepEqual(settings.collapsedPriority, ["agent", "lyrics", "todo"]);
   assert.equal(settings.collapsedShowCover, true);
   assert.equal(normalizeSettings({ collapsedShowCover: false }).collapsedShowCover, false);
-  assert.deepEqual(settings.pageOrder, ["music", "vault", "translation"]);
+  assert.deepEqual(settings.pageOrder, ["todo", "music", "clipboard", "shelf", "vault", "translation"]);
   const saved = normalizeSettings({ collapsedPriority: ["todo"], collapsedShowCover: true, pageOrder: ["translation", "music"] });
   assert.deepEqual(saved.collapsedPriority, ["todo", "agent", "lyrics"]);
   assert.equal(saved.collapsedShowCover, true);
-  assert.deepEqual(saved.pageOrder, ["translation", "music", "vault"]);
+  assert.deepEqual(saved.pageOrder, ["translation", "music", "todo", "clipboard", "shelf", "vault"]);
 });
 
 test("page buttons default to icons; a saved capsule choice is kept", () => {

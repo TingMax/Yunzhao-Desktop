@@ -38,6 +38,17 @@ public sealed partial class MainWindow
     private void SendIslandValue(string key, object value)
     {
         if (_loading || _settingIslandUi) return;
+        // API keys stay in Windows Credential Manager (same target as fly-island keyring).
+        // Never write translationSecret plaintext into island-ui.json.
+        if (key == "translationSecret")
+        {
+            var secret = (value as string ?? value.ToString() ?? "").Trim();
+            var provider = IslandText("translationProvider", "siliconflow");
+            if (provider.Length == 0) provider = "siliconflow";
+            IslandCredentials.SaveTranslationSecret(provider, secret);
+            key = "translationSecretUpdated";
+            value = true;
+        }
         JsonNode? written = value switch
         {
             bool flag => JsonValue.Create(flag),
@@ -49,13 +60,20 @@ public sealed partial class MainWindow
         };
         var file = CalendarUiPath("island-ui.json");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        if (written != null && key != "translationSecret") _islandEdits[key] = written.DeepClone();
-        var node = new JsonObject
-        {
-            ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            [key] = written
-        };
+        if (written != null) _islandEdits[key] = written.DeepClone();
+        // Merge the full edit set so rapid consecutive changes are not last-writer-wins.
+        var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var node = new JsonObject { ["at"] = at };
+        foreach (var edit in _islandEdits)
+            node[edit.Key] = edit.Value.DeepClone();
         File.WriteAllText(file, node.ToJsonString());
+        // One-shot commands must not stick and re-fire on the next unrelated edit.
+        foreach (var once in new[]
+                 {
+                     "resetPosition", "quitIsland", "checkUpdate", "applyAppearancePreset",
+                     "deleteAppearancePreset", "saveAppearancePreset", "translationSecretUpdated"
+                 })
+            _islandEdits.Remove(once);
     }
 
     private bool IslandBool(string key, bool fallback)
@@ -168,6 +186,23 @@ public sealed partial class MainWindow
         row.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["RowTitleStyle"] });
         var box = new TextBox { Width = 220, Text = IslandText(key, fallback), PlaceholderText = placeholder };
         box.LostFocus += (_, _) => SendIslandValue(key, (box.Text ?? "").Trim());
+        row.Children.Add(box);
+        IslandPage.Children.Add(row);
+    }
+
+    // Secrets are never read back into the text box; an empty blur leaves the stored key alone.
+    private void AddSecretField(string title, string key, string placeholder)
+    {
+        var row = new StackPanel { Style = (Style)Application.Current.Resources["FlatRowStyle"] };
+        row.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["RowTitleStyle"] });
+        var box = new PasswordBox { Width = 220, PlaceholderText = placeholder };
+        box.LostFocus += (_, _) =>
+        {
+            var secret = box.Password?.Trim() ?? "";
+            if (secret.Length == 0) return;
+            SendIslandValue(key, secret);
+            box.Password = "";
+        };
         row.Children.Add(box);
         IslandPage.Children.Add(row);
     }
@@ -354,8 +389,8 @@ public sealed partial class MainWindow
             ("硅基流动", "siliconflow"), ("OpenAI", "openai"), ("自定义（OpenAI 兼容）", "custom"));
         AddField("接口地址", "translationBaseUrl", "", "https://example.com/v1");
         AddField("模型", "translationModel", "", "留空使用服务默认模型");
-        AddNote("API 密钥只保存在本机 Windows 凭据管理器。在这里输入会交给灵动岛保存，不会留在设置文件里当展示值。");
-        AddField("API 密钥", "translationSecret", "", "输入 API 密钥");
+        AddNote("API 密钥只保存在本机 Windows 凭据管理器。在这里输入后写入凭据管理器，不会写入设置文件。");
+        AddSecretField("API 密钥", "translationSecret", "输入 API 密钥");
         AddSection("快捷键");
         AddField("全局快捷键", "translationShortcut", "", "暂时停用");
         AddNote("写成 Control、Shift、Alt 加一个键，例如 Ctrl+Shift+F。当前版本不会注册全局快捷键。");

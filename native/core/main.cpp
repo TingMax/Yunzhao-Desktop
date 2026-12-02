@@ -510,9 +510,17 @@ bool RunNoticeAction(const Notice& n)
 // Applies settings to the bar and the task model.
 void EnsureGuard();
 
-// fly-island stays its own program. Yunzhao starts it without a tray icon or a taskbar button,
-// and the settings page places its window inside the 灵动岛 page.
-static void StartYunzhaoIsland()
+// Starts a companion program that ships inside this folder. The companion keeps its own
+// process, its own settings file and its own window; Yunzhao only launches it and takes it
+// down again when it quits.
+//
+// exeName   file name to launch and to match when terminating
+// releaseRel  path under the install folder, e.g. L"Island\\focusd-island.exe"
+// devRel      path under the source tree, used while developing
+//
+// ShellExecuteW does not reliably hand the child our environment, so the process is
+// created directly and the marker variable is set for the duration of the call.
+static bool StartHostedExe(const wchar_t* exeName, const wchar_t* releaseRel, const wchar_t* devRel)
 {
     wchar_t module[MAX_PATH]{};
     GetModuleFileNameW(nullptr, module, MAX_PATH);
@@ -520,11 +528,12 @@ static void StartYunzhaoIsland()
     auto slash = folder.find_last_of(L"\\/");
     if (slash != std::wstring::npos)
         folder.resize(slash);
-    std::wstring path = folder + L"\\Island\\focusd-island.exe";
+
+    std::wstring path = folder + L"\\" + releaseRel;
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         path.clear();
     for (int i = 0; i < 6 && path.empty(); ++i) {
-        std::wstring candidate = folder + L"\\third_party\\fly-island\\src-tauri\\target\\release\\focusd-island.exe";
+        std::wstring candidate = folder + L"\\" + devRel;
         if (GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES)
             path = candidate;
         auto up = folder.find_last_of(L"\\/");
@@ -533,14 +542,16 @@ static void StartYunzhaoIsland()
         folder.resize(up);
     }
     if (path.empty())
-        return;
+        return false;
+
+    // A stale copy from a previous run would keep its window and its own tray icon.
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W entry{};
         entry.dwSize = sizeof(entry);
         if (Process32FirstW(snap, &entry)) {
             do {
-                if (_wcsicmp(entry.szExeFile, L"focusd-island.exe") != 0)
+                if (_wcsicmp(entry.szExeFile, exeName) != 0)
                     continue;
                 HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
                 if (process) {
@@ -551,21 +562,28 @@ static void StartYunzhaoIsland()
         }
         CloseHandle(snap);
     }
+
     SetEnvironmentVariableW(L"YUNZHAO_HOST", L"1");
     std::wstring command = L"\"" + path + L"\"";
     std::wstring directory = path.substr(0, path.find_last_of(L"\\/"));
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, directory.c_str(), &startup, &process);
+    // Wait for the stale copies to exit so single-instance companions do not
+    // attach to a dying process and immediately quit.
+    Sleep(200);
+    const BOOL ok = CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                                   directory.c_str(), &startup, &process);
     if (process.hThread) CloseHandle(process.hThread);
     if (process.hProcess) CloseHandle(process.hProcess);
     SetEnvironmentVariableW(L"YUNZHAO_HOST", nullptr);
+    if (!ok)
+        Log(L"host: CreateProcessW for %s failed (%lu)", exeName, GetLastError());
+    return ok != FALSE;
 }
 
-// The island is started by Yunzhao. Closing the main app also closes it, including a
-// frameless settings window that would otherwise stay on the desktop with no close button.
-static void StopYunzhaoIsland()
+// Ends a companion program started by StartHostedExe.
+static void StopHostedExe(const wchar_t* exeName)
 {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE)
@@ -574,7 +592,7 @@ static void StopYunzhaoIsland()
     entry.dwSize = sizeof(entry);
     if (Process32FirstW(snap, &entry)) {
         do {
-            if (_wcsicmp(entry.szExeFile, L"focusd-island.exe") != 0)
+            if (_wcsicmp(entry.szExeFile, exeName) != 0)
                 continue;
             HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
             if (process) {
@@ -584,6 +602,39 @@ static void StopYunzhaoIsland()
         } while (Process32NextW(snap, &entry));
     }
     CloseHandle(snap);
+}
+
+// fly-island stays its own program. Yunzhao starts it without a tray icon or a taskbar button,
+// and the settings page places its window inside the 灵动岛 page.
+static void StartYunzhaoIsland()
+{
+    StartHostedExe(L"focusd-island.exe", L"Island\\focusd-island.exe",
+                   L"third_party\\fly-island\\src-tauri\\target\\release\\focusd-island.exe");
+}
+
+// The island is started by Yunzhao. Closing the main app also closes it, including a
+// frameless settings window that would otherwise stay on the desktop with no close button.
+static void StopYunzhaoIsland()
+{
+    StopHostedExe(L"focusd-island.exe");
+}
+
+// The desktop pet is its own program too. It draws a cat that follows the keyboard and the
+// mouse, and the settings page writes its preferences straight to it.
+static void StartYunzhaoPet()
+{
+    // The release build is what ships; the debug build is what a developer has open.
+    if (StartHostedExe(L"yunzhao-pet.exe", L"Pet\\yunzhao-pet.exe",
+                       L"third_party\\pet\\src-tauri\\target\\release\\yunzhao-pet.exe"))
+        return;
+    StartHostedExe(L"yunzhao-pet.exe", L"Pet\\yunzhao-pet.exe",
+                   L"third_party\\pet\\src-tauri\\target\\debug\\yunzhao-pet.exe");
+}
+
+// The pet goes with its host, otherwise a stray cat stays on the desktop after Yunzhao quits.
+static void StopYunzhaoPet()
+{
+    StopHostedExe(L"yunzhao-pet.exe");
 }
 
 // The calendar is a separate Electron program started from this one. It reads data for
@@ -691,10 +742,13 @@ void ApplySettings(const Settings& s)
     g_app.widgets->SetTimetableBadge(float(s.timetableBadgeScale));
     g_app.widgets->SetEnabled(s.widgets);
     g_app.widgetsOn = s.widgets;
-    // Global hotkeys are temporarily disabled: the low-level Win key hook conflicts
-    // with other software and there is no in-app conflict prompt yet.
-    if (g_app.winKey) {
+    // Global hotkeys stay forced off: the low-level Win key hook conflicts with other
+    // software and there is no in-app conflict prompt yet. Log once per process.
+    if (g_app.winKey)
         g_app.winKey.reset();
+    static bool loggedWinKeyOff = false;
+    if (!loggedWinKeyOff) {
+        loggedWinKeyOff = true;
         Log(L"winkey: disabled (conflicts with other software)");
     }
     g_app.winKeyStart = false;
@@ -728,7 +782,18 @@ void EnsureGuard()
     std::wstring command = L"\"" + std::wstring(exe) + L"\" --guard " + std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    // Break away from any job / process tree so Task Manager "End process tree"
+    // (or a parent job kill) cannot take the guard down before it restores the
+    // system taskbar. Without this, a killed Yunzhao left Shell_TrayWnd hidden
+    // and system.json behind until the next start.
+    auto startGuard = [&](DWORD flags) -> bool {
+        std::wstring line = command; // CreateProcess writes into this buffer
+        ZeroMemory(&pi, sizeof(pi));
+        return CreateProcessW(exe, line.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi) != FALSE;
+    };
+    constexpr DWORD kGuardFlags = CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP;
+    if (!startGuard(kGuardFlags) &&
+        !startGuard(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)) {
         Log(L"guard: could not start (%lu)", GetLastError());
         return;
     }
@@ -763,7 +828,7 @@ int RunGuard(DWORD pid)
             // About 4–7 s without an answer: put the system taskbar back so the
             // desktop is usable while Yunzhao is stuck (it re-hides if it recovers).
             Log(L"guard: Yunzhao (%lu) is not responding: Windows' taskbar shown", pid);
-            SystemChrome::ShowTaskbarsNow();
+            SystemChrome::RestoreTaskbarsForHang();
             shown = true;
         } else if (alive && shown) {
             Log(L"guard: Yunzhao (%lu) responds again", pid);
@@ -1168,6 +1233,7 @@ void SyncDisplayBars(const Settings& settings, bool refresh)
             g_app.chrome->RestoreForExit();
             Log(L"core: secondary display renderer stuck during removal");
             StopYunzhaoIsland();
+            StopYunzhaoPet();
             StopYunzhaoCalendar();
             TerminateProcess(GetCurrentProcess(), 0);
         }
@@ -1378,8 +1444,10 @@ LRESULT CALLBACK HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         break;
     case WM_YUNZHAO_ADD_WIDGET:
-        if (!(w <= WPARAM(WidgetKind::Habits) && l >= 0 && l <= LPARAM(WidgetSize::Large) && g_app.widgetsOn && g_app.widgets))
+        if (!(w <= WPARAM(WidgetKind::Habits) && l >= 0 && l <= LPARAM(WidgetSize::Large)))
             return 0;
+        if (!g_app.widgetsOn || !g_app.widgets)
+            return 2; // widgets module off — not "no room"
         return g_app.widgets->Toggle(WidgetKind(w), WidgetSize(l));
     case WM_YUNZHAO_SIZE_CALENDAR:
         if (g_app.widgetsOn && g_app.widgets)
@@ -1518,6 +1586,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int)
     // A crash must not leave the user without a taskbar.
     SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG {
         SystemChrome::EmergencyRestore();
+        // Parked Stage Manager windows stay minimized otherwise until the user restores them.
+        if (g_app.stage)
+            g_app.stage->RestoreAll();
         return EXCEPTION_CONTINUE_SEARCH;
     });
     g_app.chrome = std::make_unique<SystemChrome>();
@@ -1589,7 +1660,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int)
     // Launchpad, the now-playing entry and the folder stack: one door for the three (upstream 3.0).
     g_app.extras = std::make_unique<ExtrasHost>(instance, *g_app.catalog, [](const std::function<void(Bar&)>& each) { ForBars(each); });
     g_app.extras->onPanelsChanged = [] { g_app.notes->PanelsChanged(); };
-    g_app.extras->onOpenSettings = [](const wchar_t* page) { (void)page; }; // the settings page is not part of this port yet
+    g_app.extras->onOpenSettings = [](const wchar_t* page) { OpenSettings(page && *page ? page : L"stacks"); };
     g_app.notes = std::make_unique<Notifications>(instance);
     g_app.tray = std::make_unique<TrayModel>(g_app.host, WM_TRAY_ICONS, [] {
         std::vector<PinnedApp> names;
@@ -1628,6 +1699,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int)
     g_app.displaysReady = true;
     ApplySettings(settings);
     StartYunzhaoIsland();
+    StartYunzhaoPet();
     g_app.bar->SetItems(g_app.tasks->Snapshot());
     g_app.server = std::make_unique<SettingsServer>(g_app.host, settings);
     // The start menu's size is a setting (the settings show it); kept in start.json before.
@@ -1658,6 +1730,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int)
         DispatchMessageW(&msg);
     }
     StopYunzhaoIsland();
+    StopYunzhaoPet();
     StopYunzhaoCalendar();
     g_app.displaysReady = false;
     // First the render thread, while every window it draws for is still there; a driver call stuck
@@ -1675,6 +1748,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int)
         Log(L"core: exited (render thread stuck)");
         ReleaseMutex(mutex);
         StopYunzhaoIsland();
+        StopYunzhaoPet();
         StopYunzhaoCalendar();
         Sleep(150); // the log line reaches the file
         // Not ExitProcess: unloading the graphics DLLs would wait for the same stuck call.
