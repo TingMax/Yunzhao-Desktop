@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <objbase.h>
 
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -66,8 +67,10 @@ void SetAutoHide(bool on)
             return;
         APPBARDATA abd{sizeof(abd)};
         abd.hWnd = hwnd;
-        // Windows 10 applies a zero edge as the top. Read this bar's own edge first.
-        SHAppBarMessage(ABM_GETTASKBARPOS, &abd);
+        // Windows 10 applies a zero edge as the top. Read this bar's own edge first;
+        // if that fails, keep the bottom edge instead of writing uEdge=0.
+        if (!SHAppBarMessage(ABM_GETTASKBARPOS, &abd))
+            abd.uEdge = ABE_BOTTOM;
         abd.lParam = on ? ABS_AUTOHIDE : ABS_ALWAYSONTOP;
         SHAppBarMessage(ABM_SETSTATE, &abd);
     };
@@ -82,6 +85,10 @@ void SetAutoHide(bool on)
 // moves the work area after the call returns.
 void RefitMaximizedLater()
 {
+    static std::atomic_bool busy{false};
+    bool expected = false;
+    if (!busy.compare_exchange_strong(expected, true))
+        return;
     std::thread([] {
         Sleep(500);
         EnumWindows([](HWND w, LPARAM) -> BOOL {
@@ -98,7 +105,16 @@ void RefitMaximizedLater()
                          (r.bottom + a.bottom - f.bottom) - (r.top + a.top - f.top), SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
             return TRUE;
         }, 0);
+        busy.store(false);
     }).detach();
+}
+
+void HideYunzhaoBars()
+{
+    for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, L"YunzhaoBarVisual", nullptr)) != nullptr;)
+        ShowWindow(w, SW_HIDE);
+    for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, L"YunzhaoBarInput", nullptr)) != nullptr;)
+        ShowWindow(w, SW_HIDE);
 }
 
 void ShowTaskbars()
@@ -161,6 +177,17 @@ bool SystemChrome::UndoLeftover()
 
 void SystemChrome::ShowTaskbarsNow() { ShowTaskbars(); }
 
+void SystemChrome::RestoreTaskbarsForHang()
+{
+    // Clear auto-hide we own so the restored tray does not slide away, and hide
+    // our topmost bar windows so they stop eating bottom-edge clicks.
+    std::wstring left = ReadTextFile(StatePath());
+    if (left.find(L"\"autoHide\":true") != std::wstring::npos)
+        SetAutoHide(false);
+    ShowTaskbars();
+    HideYunzhaoBars();
+}
+
 SystemChrome::~SystemChrome()
 {
     RestoreForExit();
@@ -183,12 +210,15 @@ void SystemChrome::SetTaskbarHidden(bool hidden)
     taskbarHidden_ = hidden;
     if (hidden) {
         // Auto-hide first: a hidden taskbar that is not auto-hide would still
-        // keep its strip of the work area.
-        if (!AutoHide()) {
+        // keep its strip of the work area. Remember when the user already had
+        // auto-hide so exit does not turn their setting off.
+        userHadAutoHide_ = AutoHide();
+        if (!userHadAutoHide_) {
             SetAutoHide(true);
             autoHideOurs_ = true;
             RefitMaximizedLater();
         }
+        // Persist before hiding so a crash in the gap still undoes the shell change.
         Save();
         HideTaskbars();
         Watch();
@@ -201,6 +231,7 @@ void SystemChrome::SetTaskbarHidden(bool hidden)
         if (autoHideOurs_)
             SetAutoHide(false);
         autoHideOurs_ = false;
+        userHadAutoHide_ = false;
         Save();
     }
     Log(L"chrome: system taskbar %s", hidden ? L"hidden" : L"shown");
@@ -241,10 +272,16 @@ void SystemChrome::Enforce()
         // set before Explorer's taskbar was ready at sign-in, Explorer restarted, another program.
         if (FindWindowW(L"Shell_TrayWnd", nullptr) && !AutoHide()) {
             SetAutoHide(true);
-            autoHideOurs_ = true;
-            Save();
-            Log(L"chrome: the taskbar was no longer auto-hide; set again");
-            RefitMaximizedLater();
+            if (!AutoHide()) {
+                Log(L"chrome: could not restore taskbar auto-hide; not refitting maximized windows");
+            } else {
+                // Re-applying for our hide must not claim ownership of the user's auto-hide.
+                if (!userHadAutoHide_)
+                    autoHideOurs_ = true;
+                Save();
+                Log(L"chrome: the taskbar was no longer auto-hide; set again");
+                RefitMaximizedLater();
+            }
         }
         HideTaskbars();
         Watch(); // Explorer may have been restarted
@@ -324,7 +361,8 @@ void SystemChrome::Save() const
     json += L",\"quiet\":";
     json += quietOurs_ ? L"true" : L"false";
     json += L"}";
-    WriteTextFile(StatePath(), json);
+    if (!WriteTextFile(StatePath(), json))
+        Log(L"chrome: could not write system.json; shell changes may not undo after a crash");
 }
 
 } // namespace yunzhao

@@ -60,12 +60,15 @@ internal static class ReleaseInstaller
         string root = Path.Combine(Path.GetDirectoryName(CoreClient.SettingsPath)!, "Updates");
         if (!Directory.Exists(root)) yield break;
         // Prefer this install's cache when the live tree is still discoverable.
+        // The probe runs first so the yield stays outside the try block.
+        bool preferLocal = false;
         try
         {
-            if (CoreClient.CoreExe() != null && Directory.Exists(CacheDirectory))
-                yield return CacheDirectory;
+            preferLocal = CoreClient.CoreExe() != null && Directory.Exists(CacheDirectory);
         }
         catch (IOException) { }
+        if (preferLocal)
+            yield return CacheDirectory;
         foreach (string dir in Directory.EnumerateDirectories(root))
         {
             if (File.Exists(Path.Combine(dir, "state.json")))

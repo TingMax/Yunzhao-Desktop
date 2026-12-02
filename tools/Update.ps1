@@ -71,6 +71,8 @@ function Clear-Journal {
 
 # If a previous run died between moving install↔backup and confirming the new build,
 # restore the backup (or finish moving incoming into install when backup is gone).
+# phase=verify means the swap already finished and the parent updater is (or was)
+# starting the new build: never roll the live tree back while that is in flight.
 function Repair-InterruptedSwap {
     if (!(Test-Path -LiteralPath $journal)) { return $false }
     $entry = $null
@@ -86,11 +88,32 @@ function Repair-InterruptedSwap {
     $script:name = Split-Path -Leaf $script:install
     $script:suffix = if ($script:backup -match '\.previous-([0-9a-f]{32})$') { $Matches[1] } else { 'recovered' }
     if ($entry.startCore -eq '0' -or $entry.startCore -eq '1') { $script:StartCore = [string]$entry.startCore }
+    $phase = [string]$entry.phase
     $backupCore = Get-CoreExe $script:backup
     $installCore = Get-CoreExe $script:install
     $incomingCore = if ($script:incoming) { Get-CoreExe $script:incoming } else { $null }
+
+    # Swap completed; the new tree is already in $install. A live verify must not
+    # move files under the processes that just started from it. A dead verify with
+    # a working install is treated as success (clear the journal). Only roll back
+    # when the new install has no core left.
+    if ($phase -eq 'verify') {
+        if ($installCore) {
+            Clear-Journal
+            Write-Result ''
+            $script:confirmed = $true
+            $script:swapped = $true
+            return $true
+        }
+        if (!$backupCore) {
+            Clear-Journal
+            return $false
+        }
+        # Fall through to restore the backup below.
+    }
+
     try {
-        # Prefer rolling back to the pre-update tree whenever it is still intact.
+        # Mid-swap (or a verify whose new tree vanished): put the pre-update tree back.
         if ($backupCore) {
             if ($installCore -or (Test-Path -LiteralPath $script:install)) {
                 if ($script:incoming -and !(Test-Path -LiteralPath $script:incoming)) {

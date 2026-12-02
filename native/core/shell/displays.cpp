@@ -1,5 +1,7 @@
 #include "displays.h"
 
+#include "bar_reveal.h"
+
 #include <dwmapi.h>
 #include <shellapi.h>
 
@@ -90,7 +92,9 @@ bool TilesFill(const std::vector<RECT>& tiles, const RECT& work, int slack)
 
 bool AtDisplayBottom(POINT pointer, const RECT& bounds)
 {
-    return PtInRect(&bounds, pointer) && pointer.y >= bounds.bottom - 2;
+    // Match the bar's reveal strip (DIP-scaled), not a fixed 2 physical pixels.
+    const int edge = RevealEdgePx(1.f);
+    return PtInRect(&bounds, pointer) && pointer.y >= bounds.bottom - edge;
 }
 
 // A resizable or titled window is an app, even when Windows 10's frame is a few
@@ -123,10 +127,12 @@ bool SystemCompose(HWND window)
 {
     wchar_t cls[64] = {};
     GetClassNameW(window, cls, 64);
+    // ApplicationFrameWindow is the real UWP app frame — not listed here so a
+    // fullscreen packaged app still counts as borderless and keeps the bar down.
     return !wcscmp(cls, L"Windows.UI.Core.CoreWindow") || !wcscmp(cls, L"Windows.UI.Composition.DesktopWindowContentBridge") ||
-           !wcscmp(cls, L"ApplicationFrameWindow") || !wcscmp(cls, L"XamlExplorerHostIslandWindow") ||
-           !wcscmp(cls, L"XamlExplorerHostIslandWindow_WASDK") || !wcscmp(cls, L"TextInputHostWnd") ||
-           !wcscmp(cls, L"IME") || !wcscmp(cls, L"MSCTFIME UI") || !wcscmp(cls, L"ForegroundStaging");
+           !wcscmp(cls, L"XamlExplorerHostIslandWindow") || !wcscmp(cls, L"XamlExplorerHostIslandWindow_WASDK") ||
+           !wcscmp(cls, L"TextInputHostWnd") || !wcscmp(cls, L"IME") || !wcscmp(cls, L"MSCTFIME UI") ||
+           !wcscmp(cls, L"ForegroundStaging");
 }
 
 bool BorderlessGame(HWND root, HMONITOR monitor)
@@ -168,9 +174,15 @@ bool FullScreenApp(HWND window)
     }
     if (borderless)
         return true;
-    // Alt-tab leaves the game minimized and without a title bar. It is about to
-    // take the screen again; the bar has to be gone before that happens.
-    return IsIconic(root) && !(GetWindowLongW(root, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME));
+    // Alt-tab leaves a real exclusive/borderless game minimized. Only treat that
+    // as fullscreen when the shell already reports a D3D exclusive session —
+    // otherwise every minimized borderless Electron/custom-frame app hid the bar.
+    if (IsIconic(root) && !(GetWindowLongW(root, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME))) {
+        QUERY_USER_NOTIFICATION_STATE iconicState{};
+        return SUCCEEDED(SHQueryUserNotificationState(&iconicState)) &&
+               iconicState == QUNS_RUNNING_D3D_FULL_SCREEN;
+    }
+    return false;
 }
 
 bool FullScreenInFront(HMONITOR monitor)

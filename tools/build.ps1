@@ -186,6 +186,28 @@ try {
         Copy-Item -LiteralPath $island -Destination (Join-Path $islandDir "focusd-island.exe")
     }
 
+    # The pet keeps its frontend inside its executable, so the bundle has to exist first.
+    $petRoot = Join-Path $root 'third_party\pet'
+    if (Test-Path -LiteralPath $petRoot) {
+        Push-Location $petRoot
+        try {
+            if (-not (Test-Path -LiteralPath (Join-Path $petRoot 'node_modules'))) {
+                npm install --no-fund --no-audit
+                if ($LASTEXITCODE) { throw "pet npm install failed" }
+            }
+            npm run build
+            if ($LASTEXITCODE) { throw "pet frontend build failed" }
+        }
+        finally { Pop-Location }
+    }
+
+    $pet = Join-Path $root "third_party\pet\src-tauri\target\release\yunzhao-pet.exe"
+    if (Test-Path -LiteralPath $pet) {
+        $petDir = Join-Path $dist "Pet"
+        New-Item -ItemType Directory -Force -Path $petDir | Out-Null
+        Copy-Item -LiteralPath $pet -Destination (Join-Path $petDir "yunzhao-pet.exe")
+    }
+
     Publish-Teacher (Join-Path $dist 'Teacher')
     Get-ChildItem $dist -Recurse -File | Where-Object { $_.Extension -eq '.pdb' -or $_.Name -eq 'createdump.exe' -or $_.Name -eq 'Microsoft.DiaSymReader.Native.amd64.dll' } | Remove-Item -Force
     # Drop unused .NET / WinUI satellites. Keep zh-CN (and en-*); real folders use zh-TW, not zh-Hant.

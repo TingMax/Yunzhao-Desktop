@@ -320,7 +320,6 @@ internal sealed class BarSettings
         s.DockDisplayDelay = Math.Clamp(Num("dockDisplayDelay", f.DockDisplayDelay), 100, 2000);
         s.BarRevealDelay = Math.Clamp(Num("barRevealDelay", f.BarRevealDelay), 200, 5000);
         s.BarHideDelay = Math.Clamp(Num("barHideDelay", f.BarHideDelay), 200, 5000);
-        s.ShowNotifications = false;
         s.DockDisplay = Display("dockDisplay", f.DockDisplay);
         s.DesktopDisplay = Display("desktopDisplay", f.DesktopDisplay);
         string apps = Display("taskbarApps", f.TaskbarApps);

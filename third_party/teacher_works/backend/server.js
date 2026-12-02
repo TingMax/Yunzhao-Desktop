@@ -115,8 +115,9 @@ app.use((err, req, res, next) => {
 
 // Initialize DB and start server
 initDb().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Server is running on http://localhost:${PORT}`);
+  // Bind loopback only — the desk is hosted inside Settings, not for the LAN.
+  app.listen(PORT, '127.0.0.1', () => {
+    console.log(`Server is running on http://127.0.0.1:${PORT}`);
     console.log(`API prefix: ${API_PREFIX}`);
   });
 }).catch(err => {

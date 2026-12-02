@@ -72,7 +72,11 @@ public sealed partial class MainWindow : Window
         "账号",
         "教师工作台",
         "日历",
+        "桌面宠物",
+        "台前调度",
     };
+    private const int IslandPageIndex = 5;
+    private const int StagePageIndex = 18;
     private readonly CoreClient _client = new();
     private readonly List<(SliderDef Def, SliderTile Tile)> _rows = new();
     private readonly List<(uint Rgb, Button Button, FrameworkElement Ring)> _tintButtons = new();
@@ -181,10 +185,10 @@ public sealed partial class MainWindow : Window
             StopModules();
         };
 
-        _mains = new FrameworkElement[] { MainMaterial, MainShape, MainDock, MainNotify, MainWidgets, MainStage, MainDisplays, MainSystem, DesignStack, MainAbout,
-                                          MainStart, MainTray, MainStatus, MainClock, MainAccount, PageSlot15, MainCalendar };
-        _sides = new FrameworkElement?[] { SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, null, null, null, null,
-                                           SideStart, SideTray, SideStatus, SideClock, null, null, null };
+        _mains = new FrameworkElement[] { MainMaterial, MainShape, MainDock, MainNotify, MainWidgets, MainIsland, MainDisplays, MainSystem, DesignStack, MainAbout,
+                                          MainStart, MainTray, MainStatus, MainClock, MainAccount, PageSlot15, MainCalendar, MainPet, MainStage };
+        _sides = new FrameworkElement?[] { SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, null, null, null, null, null,
+                                           SideStart, SideTray, SideStatus, SideClock, null, null, null, null, SideStage };
         RootGrid.Loaded += (_, _) => { HideCalendarSettings(); HideIslandHost(); HideTeacherNavIfMissing(); };
         InitDisplays();
         LoupeSwitch.IsOn = true;
@@ -275,7 +279,7 @@ public sealed partial class MainWindow : Window
             if (_page == 4) { ShowWidgetMap(); RefreshGallery(); }
             if (_page == 16) RefreshGallery();
             if (_page == 3) ShowNotifyPreview(false);
-            if (_page == 5) ShowStagePreview(false);
+            if (_page == StagePageIndex) ShowStagePreview(false);
             if (_page >= 10) ShowModulePreview(_page);
         };
         PathText.Text = CoreClient.SettingsPath;
@@ -286,8 +290,9 @@ public sealed partial class MainWindow : Window
         // `--page widgets` (the widgets' menu): open on that page.
         var args = Environment.GetCommandLineArgs();
         int page = Array.IndexOf(args, "--page") is int i && i >= 0 && i + 1 < args.Length
-            ? args[i + 1] switch { "dock" => 2, "notify" => 3, "widgets" => 4, "stage" => 5, "displays" => 6, "system" => 7, "about" => 9,
-                                 "start" => 10, "tray" => 11, "status" => 12, "clock" => 13, "calendar" => 16, _ => 0 } : 0;
+            ? args[i + 1] switch { "dock" => 2, "notify" => 3, "widgets" => 4, "island" => IslandPageIndex, "stage" => StagePageIndex,
+                                 "displays" => 6, "system" => 7, "about" => 9,
+                                 "start" => 10, "tray" => 11, "status" => 12, "clock" => 13, "calendar" => 16, "pet" => 17, _ => 0 } : 0;
         SelectPage(page);
         _ = ConnectAndLoadAsync();
     }
@@ -340,6 +345,7 @@ public sealed partial class MainWindow : Window
         }
 
         TeacherHost.Visibility = Visibility.Collapsed;
+        StopTeacherServer();
         CenterScroll.Visibility = Visibility.Visible;
         if (_page == 8 && index != 8) StopDesignAnimations();
         _page = index;
@@ -372,12 +378,13 @@ public sealed partial class MainWindow : Window
         if (_mains[index] == MainAccount) RefreshAccount();
         if (_mains[index] == MainAbout) _ = CheckForUpdatesAsync();
         if (_mains[index] == MainCalendar && CalendarGallery.Children.Count == 0) BuildCalendarGallery();
-        if (_mains[index] == MainStage)
+        if (_mains[index] == MainIsland)
         {
             LoadIslandUi();
             RefreshIsland();
         }
         else HideIslandHost();
+        if (_mains[index] == MainPet) LoadPetUi();
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
         PageTitle.Text = PageTitles[index];
@@ -441,6 +448,7 @@ public sealed partial class MainWindow : Window
 
     private bool _settingCalendarSwitch;
     private bool _settingCalendarUi;
+    private readonly Dictionary<string, JsonNode> _calendarEdits = new();
 
     private static string CalendarUiPath(string name) =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yunzhao", name);
@@ -450,12 +458,23 @@ public sealed partial class MainWindow : Window
         if (_loading || _settingCalendarUi) return;
         var file = CalendarUiPath("calendar-ui.json");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new
+        JsonNode? written = value switch
         {
-            at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            id,
-            value
-        }));
+            bool flag => JsonValue.Create(flag),
+            int number => JsonValue.Create(number),
+            double number => JsonValue.Create(number),
+            string text => JsonValue.Create(text),
+            IReadOnlyList<string> list => new JsonArray(list.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray()),
+            _ => JsonValue.Create(value.ToString())
+        };
+        if (written != null) _calendarEdits[id] = written.DeepClone();
+        var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var node = new JsonObject { ["at"] = at };
+        foreach (var edit in _calendarEdits)
+            node[edit.Key] = edit.Value.DeepClone();
+        var temporary = file + ".tmp";
+        File.WriteAllText(temporary, node.ToJsonString());
+        File.Move(temporary, file, overwrite: true);
     }
 
     private void LoadCalendarUi()
@@ -1050,6 +1069,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void StopTeacherServer()
+    {
+        if (!_teacherOwned || _teacherServer is not { HasExited: false })
+            return;
+        try { _teacherServer.Kill(entireProcessTree: true); } catch { /* leaving the page */ }
+        _teacherServer.Dispose();
+        _teacherServer = null;
+        _teacherOwned = false;
+    }
+
     // The desk is the transplanted teacher-works app. Its own pages stay intact;
     // this window only hosts them in the content pane.
     private async Task OpenTeacherDeskAsync()
@@ -1522,7 +1551,7 @@ public sealed partial class MainWindow : Window
         LoadIntoControls();
         UpdateButtons();
         if (_page == 4) ShowWidgetMap();
-        if (_page == 5) ShowStagePreview(true);
+        if (_page == StagePageIndex) ShowStagePreview(true);
         if (!_current.SameAs(_saved)) SchedulePreview(); // the edits made here, over the new state
     }
 
@@ -1602,7 +1631,7 @@ public sealed partial class MainWindow : Window
         UpdateCustomSwatch();
         if (_page == 3) ShowNotifyPreview(false);
         if (_page == 4) ShowWidgetMap();
-        if (_page == 5) ShowStagePreview(false);
+        if (_page == StagePageIndex) ShowStagePreview(false);
         if (_page >= 10) ShowModulePreview(_page);
     }
 
@@ -1873,7 +1902,7 @@ public sealed partial class MainWindow : Window
         // The widgets go to the other side.
         if (_current.StageManager) SetWidgetSide(!_current.StageOnRight);
         Changed();
-        if (_page == 5) ShowStagePreview(true);
+        if (_page == StagePageIndex) ShowStagePreview(true);
     }
 
     private void OnStageSideChecked(object sender, RoutedEventArgs e)
@@ -1882,7 +1911,7 @@ public sealed partial class MainWindow : Window
         _current.StageOnRight = tag == "right";
         if (_current.StageManager) SetWidgetSide(!_current.StageOnRight);
         Changed();
-        if (_page == 5) ShowStagePreview(true);
+        if (_page == StagePageIndex) ShowStagePreview(true);
     }
 
     private void OnStageModeChecked(object sender, RoutedEventArgs e)
@@ -1890,7 +1919,7 @@ public sealed partial class MainWindow : Window
         if (_loading || sender is not RadioButton { Tag: string tag }) return;
         _current.StageAutoHide = tag == "hover";
         Changed();
-        if (_page == 5) ShowStagePreview(true);
+        if (_page == StagePageIndex) ShowStagePreview(true);
     }
 
 
@@ -1978,7 +2007,7 @@ public sealed partial class MainWindow : Window
         UpdateHero();
         UpdateCustomSwatch();
         if (_page == 3) ShowNotifyPreview(false);
-        if (_page == 5) StageRenderGlass(StageCanvas.Width, StageCanvas.Height); // the material changed
+        if (_page == StagePageIndex) StageRenderGlass(StageCanvas.Width, StageCanvas.Height); // the material changed
         if (_page >= 10) ShowModulePreview(_page);
         SchedulePreview();
     }

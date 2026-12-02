@@ -31,7 +31,7 @@ internal static class IslandCredentials
                 UserName = user,
                 CredentialBlobSize = (uint)bytes.Length,
                 CredentialBlob = blob,
-                Persist = 3, // CRED_PERSIST_ENTERPRISE / local machine for current user store
+                Persist = 2, // CRED_PERSIST_LOCAL_MACHINE — stay on this PC, do not roam
                 AttributeCount = 0,
                 Attributes = IntPtr.Zero,
             };

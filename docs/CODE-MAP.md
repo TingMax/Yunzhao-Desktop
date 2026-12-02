@@ -10,8 +10,9 @@
 | 设置中心 | C# / .NET 10 | `settings/Yunzhao.Settings/` | `Settings/Yunzhao.Settings.exe` |
 | 日历课表 | JS / Vue (Electron) | `third_party/yunzhao_note2/` | `Calendar/YunzhaoNote.exe` |
 | 灵动岛 | Rust (Tauri) | `third_party/fly-island/` | `Island/focusd-island.exe` |
+| 桌面宠物 | Rust (Tauri) | `third_party/pet/` | `Pet/yunzhao-pet.exe` |
 
-后两个是第三方独立程序，通过命令行和环境变量接入，不共享内存。
+后三个是独立程序，通过命令行和环境变量接入，不共享内存。
 
 ## 二、核心（C++）的四个模块
 
@@ -158,6 +159,8 @@ tools\build.ps1                # 正式版
 | `start.json` | 开始菜单布局 |
 | `stage.json` | 台前调度状态 |
 | `account.json` | 登录信息 |
+| `pet-ui.json` | 桌宠设置（设置中心写，桌宠读） |
+| `pet-ui-state.json` | 桌宠当前设置（桌宠写，设置中心读回显示） |
 | `logs/core.log` | 运行日志，含每分钟性能统计 |
 | `logs/settings.log` | 设置中心崩溃记录 |
 

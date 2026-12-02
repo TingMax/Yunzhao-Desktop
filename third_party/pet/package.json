@@ -1,0 +1,17 @@
+{
+  "name": "mimi",
+  "private": true,
+  "version": "0.2.37",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "typescript": "^5",
+    "vite": "^6"
+  },
+  "description": "Mimi - a desktop companion that follows your keyboard and mouse"
+}

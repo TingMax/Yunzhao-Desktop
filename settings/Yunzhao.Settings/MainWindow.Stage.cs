@@ -61,7 +61,7 @@ public sealed partial class MainWindow
 
     private void OnStagePreviewSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_page == 5 && Math.Abs(e.NewSize.Width - e.PreviousSize.Width) + Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 0.5)
+        if (_page == StagePageIndex && Math.Abs(e.NewSize.Width - e.PreviousSize.Width) + Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 0.5)
             StageResized();
     }
 
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
     {
         int id = ++_stageResize;
         await Task.Delay(120);
-        if (id == _stageResize && _page == 5) ShowStagePreview(false);
+        if (id == _stageResize && _page == StagePageIndex) ShowStagePreview(false);
     }
 
     private static string StageArtPath(string name) => System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Stage", name + ".png");
@@ -138,7 +138,7 @@ public sealed partial class MainWindow
         if (_stageArtLoading is not { IsCompleted: true })
         {
             // The first time, a moment before the pictures are decoded.
-            LoadStageArt().ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { if (_page == 5) ShowStagePreview(animate); }), TaskScheduler.Default);
+            LoadStageArt().ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { if (_page == StagePageIndex) ShowStagePreview(animate); }), TaskScheduler.Default);
             return;
         }
         _stageBuilt = true;

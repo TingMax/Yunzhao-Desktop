@@ -67,34 +67,6 @@ function ensureClipApi() {
   }
   return nativeCalendarClip
 }
-function hideNativeCalendarFace() {
-  try {
-    const api = ensureClipApi()
-    let after = 0n
-    for (let i = 0; i < 32; i += 1) {
-      const hwnd = api.find(0n, after, 'YunzhaoSurface', 'Yunzhao Widget')
-      if (!hwnd) break
-      after = hwnd
-      if (!api.visible(hwnd)) continue
-      const probe = api.create(0, 0, 1, 1)
-      const kind = api.region(hwnd, probe)
-      const box = {}
-      api.box(probe, box)
-      api.drop(probe)
-      const width = Number(box.right) - Number(box.left)
-      const height = Number(box.bottom) - Number(box.top)
-      if ((kind !== 2 && kind !== 3) || width < 640 || height < 400) continue
-      const empty = api.create(0, 0, 1, 1)
-      const other = api.create(0, 0, 1, 1)
-      api.combine(empty, empty, other, 3)
-      api.drop(other)
-      if (!api.setRegion(hwnd, empty, 1)) api.drop(empty)
-    }
-  } catch {
-    // The hosted page is still the only calendar this app opens.
-  }
-}
-
 const placeDir = yunzhaoRoot()
 const dataDir = signedInDir()
 const placePath = join(placeDir, 'yunzhao-place.json')
@@ -1862,24 +1834,40 @@ function watchHostedUiSettings(applyUiSetting, getSettings, getWindow) {
   }
   publish()
   let last = 0
+  const appliedAt = new Map()
+  const applyOne = (id, value, at) => {
+    if (typeof id !== 'string') return
+    if (at && appliedAt.get(id) === at) return
+    if (at) appliedAt.set(id, at)
+    const key = HOSTED_UI_KEYS[id]
+    if (key) state[key] = value
+    try {
+      const pending = applyUiSetting?.(id, value)
+      if (pending && typeof pending.catch === 'function') {
+        pending.catch((error) => console.warn('[Yunzhao] 日历设置没有写上:', error))
+      }
+    } catch (error) {
+      console.warn('[Yunzhao] 日历设置没有写上:', error)
+    }
+    const win = typeof getWindow === 'function' ? getWindow() : null
+    if (win && !win.isDestroyed()) win.webContents.send('yunzhao:ui-setting', { id, value })
+  }
   const read = () => {
     try {
       const data = JSON.parse(readFileSync(commandPath, 'utf8'))
-      if (!data || data.at === last || typeof data.id !== 'string') return
+      if (!data || data.at === last) return
       last = data.at
-      const key = HOSTED_UI_KEYS[data.id]
-      if (key) state[key] = data.value
-      publish()
-      try {
-        const pending = applyUiSetting?.(data.id, data.value)
-        if (pending && typeof pending.catch === 'function') {
-          pending.catch((error) => console.warn('[Yunzhao] 日历设置没有写上:', error))
+      // Merged patch from the settings page (all pending edits + at). Legacy
+      // single {at,id,value} writes are still accepted.
+      if (typeof data.id === 'string') {
+        applyOne(data.id, data.value, data.at)
+      } else {
+        for (const [id, value] of Object.entries(data)) {
+          if (id === 'at') continue
+          applyOne(id, value, data.at)
         }
-      } catch (error) {
-        console.warn('[Yunzhao] 日历设置没有写上:', error)
       }
-      const win = typeof getWindow === 'function' ? getWindow() : null
-      if (win && !win.isDestroyed()) win.webContents.send('yunzhao:ui-setting', { id: data.id, value: data.value })
+      publish()
     } catch {
       // A partial write is ignored until the file is complete.
     }
@@ -2017,8 +2005,7 @@ function startIsland(getWindow) {
     if (!win.isVisible()) win.showInactive()
   }
   bringBack()
-  hideNativeCalendarFace()
-  setInterval(hideNativeCalendarFace, 1000)
+  // Native already clips the calendar widget; do not blank other Yunzhao surfaces.
   for (const eventName of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(eventName, () => setTimeout(bringBack, 400))
   }

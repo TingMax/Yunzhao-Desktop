@@ -1110,8 +1110,9 @@ void Bar::Relayout()
     const int bellLeft = rightSlot(plate, showNotifications);
     const int clockLeft = rightSlot(clockW, clockW != 0), clockRight = clockLeft + clockW;
     const int statusLeft = rightSlot(statusW, showStatus), statusRight = statusLeft + statusW;
-    const int stacksLeft = rightSlot(plate, showStacks_);
+    // Tray is rightmost of these two; the folder stack sits to its left.
     const int trayLeft = rightSlot(plate, showTray);
+    const int stacksLeft = rightSlot(plate, showStacks_);
     const int rightLeft = rightCount ? cursor + gap : insetX + barW - pad;
     const int slots = n + (more ? 1 : 0);
     const int appsW = slots ? slots * plate + (slots - 1) * gap : 0;
@@ -1430,8 +1431,8 @@ void Bar::UpdateCover()
     // The pointer has to reach the screen's own bottom edge before the bar comes up; arriving
     // there only starts the wait. Anywhere above the edge is a window being used, not a summon.
     revealed_ = false;
-    revealAt_ = covered && !slidOut_ && TouchingBottomEdge(p, hmonitor_, scale_) && !FullScreenInFront(hmonitor_) &&
-                        GetTickCount64() >= yieldUntil_
+    revealAt_ = covered && !slidOut_ && TouchingBottomEdge(p, hmonitor_, scale_, settings_.hideTaskbar) &&
+                        !FullScreenInFront(hmonitor_) && GetTickCount64() >= yieldUntil_
         ? GetTickCount64() : 0;
     leftAt_ = 0;
     if (mode == L"fullscreen")
@@ -1517,7 +1518,7 @@ void Bar::WatchPointer()
         // Touching the very edge, not hovering above it. The work area's own edge no longer
         // counts: with the bar hidden it still stops at the screen's edge, and a window's bottom
         // border sits on the same line, so the two cannot be told apart.
-        const bool atBottom = TouchingBottomEdge(p, m, sc);
+        const bool atBottom = TouchingBottomEdge(p, m, sc, settings_.hideTaskbar);
         // With auto-hide "always" the user asked for this bar, so a full-screen report
         // (a game, a browser in fullscreen, a stale UIA answer) must not lock it away.
         const bool allowReveal = settings_.autoHide == L"always" || !FullScreenInFront(hmonitor_);
@@ -1567,7 +1568,7 @@ void Bar::WatchPointer()
     bool inZone = PtInRect(&onBar, p) != 0;
     if (!inZone)
         if (MONITORINFO mi{sizeof(mi)}; hmonitor_ && GetMonitorInfoW(hmonitor_, &mi))
-            inZone = TouchingBottomEdge(p, mi.rcMonitor, scale_);
+            inZone = TouchingBottomEdge(p, mi.rcMonitor, scale_, settings_.hideTaskbar);
     if (inZone || dragging_ || (keepShown && keepShown())) {
         leftAt_ = 0;
         return;
@@ -1979,8 +1980,14 @@ void Bar::RenderThread()
 bool Bar::RenderSession()
 {
     struct DdaSession {
+        bool published = false;
         DdaSession() { g_ddaSessions.fetch_add(1); }
-        ~DdaSession() { g_ddaSessions.fetch_sub(1); }
+        ~DdaSession()
+        {
+            g_ddaSessions.fetch_sub(1);
+            if (published)
+                g_ddaReady.fetch_sub(1);
+        }
     } ddaSession;
     // Wait for the first layout.
     HANDLE first[] = {quit_, wake_};
@@ -2564,6 +2571,7 @@ bool Bar::RenderSession()
                     gpu.context->CopyResource(cleanTex.get(), frame);
                     haveClean = true;
                     g_ddaReady.fetch_add(1);
+                    ddaSession.published = true;
                 }
                 backdrop = cleanTex ? cleanTex.get() : frame;
             } else if (!handedOff) {
