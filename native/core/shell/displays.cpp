@@ -142,7 +142,10 @@ bool BorderlessGame(HWND root, HMONITOR monitor)
     if (!root || IsIconic(root) || IsZoomed(root) || ShellSurface(root) || SystemCompose(root))
         return false;
     const LONG style = GetWindowLongW(root, GWL_STYLE);
-    if (style & (WS_CAPTION | WS_THICKFRAME | WS_BORDER))
+    // Do not require clearing WS_BORDER: many borderless games (LoL 无边框) keep a
+    // thin border bit while still filling the monitor. Treating that as "not a game"
+    // let the TOPMOST bar climb back over them and drop them to the desktop.
+    if (style & (WS_CAPTION | WS_THICKFRAME))
         return false;
     return CoversMonitor(root, monitor);
 }

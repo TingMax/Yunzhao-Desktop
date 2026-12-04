@@ -97,6 +97,10 @@ void RefitMaximizedLater()
             if (!IsWindowVisible(w) || !IsZoomed(w) || !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi) ||
                 !GetWindowRect(w, &r) || FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &f, sizeof(f))))
                 return TRUE;
+            // Never resize a caption-less cover: that is a borderless game, not a maximized app
+            // that stopped short of the work area. Moving it drops the game to the desktop.
+            if (!(GetWindowLongW(w, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)))
+                return TRUE;
             const RECT& a = mi.rcWork;
             if (f.left <= a.left + 1 && f.top <= a.top + 1 && f.right >= a.right - 1 && f.bottom >= a.bottom - 1)
                 return TRUE;

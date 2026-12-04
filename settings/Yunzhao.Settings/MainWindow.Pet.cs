@@ -47,9 +47,20 @@ public sealed partial class MainWindow
         var file = CalendarUiPath("pet-ui.json");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         if (written != null) _petEdits[key] = written.DeepClone();
-        // Merge the full edit set so rapid consecutive changes are not last-writer-wins.
+        // Merge into the existing file so a partial host edit does not wipe breed,
+        // layout, position, or other keys the pet (or a previous session) already saved.
+        var node = new JsonObject();
+        if (File.Exists(file))
+        {
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(file)) is JsonObject existing)
+                    node = existing;
+            }
+            catch { /* start fresh below */ }
+        }
         var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var node = new JsonObject { ["at"] = at };
+        node["at"] = at;
         foreach (var edit in _petEdits)
             node[edit.Key] = edit.Value.DeepClone();
         File.WriteAllText(file, node.ToJsonString());
@@ -124,7 +135,9 @@ public sealed partial class MainWindow
         AddPetToggle("鼠标穿透", "clickThrough", false);
         AddPetNote("点击穿过桌宠落到下面的窗口。");
         AddPetToggle("总是置顶", "alwaysOnTop", true);
-        AddPetToggle("在所有桌面显示", "showOnAllSpaces", true);
+        AddPetNote("关闭后桌宠不再压在其他窗口上面。");
+        AddPetToggle("全屏时隐藏", "hideInFullscreen", true);
+        AddPetNote("前台进入无边框/全屏游戏时自动收起桌宠。");
         AddPetToggle("暂停", "paused", false);
         AddPetNote("暂停后不再跟随键盘鼠标。");
 
@@ -133,11 +146,11 @@ public sealed partial class MainWindow
             ("跟随系统", "auto"), ("中文", "zh"), ("英文", "en"));
 
         AddPetSection("位置");
-        AddPetNote("直接拖动桌宠可以移动它，位置会被记住，下次启动自动恢复。");
+        AddPetNote("直接拖动桌宠可以移动它，位置会被记住，下次启动自动恢复。眼神会以桌宠为中心跟随鼠标。");
         AddPetAction("回到默认位置", "复位", () => SendPetValue("resetPosition", true));
 
         AddPetSection("关于");
-        AddPetNote("桌宠是独立运行的程序，设置改动直接写给它，这一页打开时不再另开窗口。");
+        AddPetNote("请在本页调整桌宠；托盘或右键里的「设置」会回到这里，不再另开一份重复面板。");
         AddPetAction("退出桌宠", "退出", () => SendPetValue("quitPet", true));
 
         _settingPetUi = false;

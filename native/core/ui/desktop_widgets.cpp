@@ -2066,8 +2066,17 @@ void DesktopWidgets::Restack()
         return;
     // Moving the widget windows while a game is taking the screen drops the game
     // back to the desktop. They are already under every application.
+    // Also skip while a caption-less window is covering the monitor but has not
+    // yet been classified as FullScreenApp (borderless games during the first frames).
     HWND fg = GetForegroundWindow();
-    if (FullScreenInFront(monitor_) || FullScreenApp(fg))
+    HWND fgRoot = fg ? GetAncestor(fg, GA_ROOT) : nullptr;
+    if (!fgRoot)
+        fgRoot = fg;
+    const bool coveringFrame = fgRoot && IsWindowVisible(fgRoot) && !IsIconic(fgRoot) && !ShellSurface(fgRoot) &&
+                               !SystemCompose(fgRoot) &&
+                               !(GetWindowLongW(fgRoot, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) &&
+                               CoversMonitor(fgRoot, monitor_);
+    if (FullScreenInFront(monitor_) || FullScreenApp(fg) || coveringFrame)
         return;
     zMoving_ = true;
     struct Done {
