@@ -49,6 +49,23 @@ fn key_name(vk: u32) -> String {
     name.to_string()
 }
 
+/// Screen cursor → logical coords relative to the pet window's top-left.
+/// The renderer treats cursor as scene/window space (eyes look from the cat's
+/// face). Absolute screen pixels made the gaze orbit a fixed desktop point.
+fn cursor_relative_to_pet(app: &tauri::AppHandle, absolute: Cursor) -> Cursor {
+    let Some(window) = app.get_webview_window("main") else {
+        return absolute;
+    };
+    let Ok(origin) = window.outer_position() else {
+        return absolute;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+    Cursor {
+        x: ((absolute.x as f64 - origin.x as f64) / scale).round() as i32,
+        y: ((absolute.y as f64 - origin.y as f64) / scale).round() as i32,
+    }
+}
+
 /// Build ONE self-consistent frame from shared hook state.
 /// `pulse_code` is the single event that just happened (key press or mouse button).
 fn emit_frame(pulse_code: Option<&str>) {
@@ -57,7 +74,7 @@ fn emit_frame(pulse_code: Option<&str>) {
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
     let keys = hook.keys.lock().unwrap().clone();
     let buttons = hook.buttons.lock().unwrap().clone();
-    let cursor = hook.cursor.lock().unwrap().clone();
+    let cursor = cursor_relative_to_pet(app, hook.cursor.lock().unwrap().clone());
     let input_running = app.state::<AppState>().input_running.load(Ordering::Relaxed);
     let seq = app.state::<AppState>().next_frame_seq();
     let caps = unsafe { GetAsyncKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
@@ -77,11 +94,13 @@ fn emit_frame(pulse_code: Option<&str>) {
         .into_iter()
         .collect();
 
+    // Privacy mode uses typingActive for the paw-tap path; keys held means typing.
+    let typing_active = !keys.is_empty();
     let frame = InputFrame {
         caps_lock: caps,
         seq,
         privacy: settings.privacy_mode,
-        typing_active: false,
+        typing_active,
         system_privacy: false,
         paused: settings.paused,
         permissions: Permissions {

@@ -116,7 +116,33 @@ function Publish-Calendar([string]$Destination, [string]$Version) {
     $noteRoot = Join-Path $root 'third_party\yunzhao_note2'
     $unpacked = Join-Path $noteRoot 'dist\win-unpacked'
     $exe = Join-Path $unpacked 'YunzhaoNote.exe'
-    if (-not (Test-Path -LiteralPath $exe)) {
+    $asar = Join-Path $unpacked 'resources\app.asar'
+    $schemaSrc = Join-Path $noteRoot 'src\main\db\db-schema.js'
+
+    $needCalendarRebuild = -not (Test-Path -LiteralPath $exe)
+    if (-not $needCalendarRebuild -and (Test-Path -LiteralPath $schemaSrc)) {
+        $srcStamp = (Get-Item -LiteralPath $schemaSrc).LastWriteTimeUtc
+        $packStamp = if (Test-Path -LiteralPath $asar) {
+            (Get-Item -LiteralPath $asar).LastWriteTimeUtc
+        } else {
+            (Get-Item -LiteralPath $exe).LastWriteTimeUtc
+        }
+        if ($srcStamp -gt $packStamp) {
+            Write-Host "Calendar package stale (db-schema newer than app.asar); rebuilding..."
+            $needCalendarRebuild = $true
+        }
+    }
+    if (-not $needCalendarRebuild -and (Test-Path -LiteralPath $schemaSrc) -and (Test-Path -LiteralPath $asar)) {
+        $srcMatch = Select-String -Path $schemaSrc -Pattern 'DATABASE_SCHEMA_VERSION\s*=\s*(\d+)' | Select-Object -First 1
+        $packMatch = Select-String -Path $asar -Pattern 'DATABASE_SCHEMA_VERSION\s*=\s*(\d+)' | Select-Object -First 1
+        if ($srcMatch -and $packMatch -and $srcMatch.Matches[0].Groups[1].Value -ne $packMatch.Matches[0].Groups[1].Value) {
+            Write-Host ("Calendar schema mismatch (source {0} vs packaged {1}); rebuilding..." -f `
+                $srcMatch.Matches[0].Groups[1].Value, $packMatch.Matches[0].Groups[1].Value)
+            $needCalendarRebuild = $true
+        }
+    }
+
+    if ($needCalendarRebuild) {
         if (-not (Test-Path -LiteralPath $noteRoot)) {
             throw "calendar source missing: $noteRoot"
         }

@@ -59,12 +59,14 @@ const title = computed(() => {
   ]
   return `${month}月${day}日 · 周${weekday}`
 })
-// 总数与未完成数一起给出：只看总数时，一条已完成会让人以为还有事没做。
+// 总数与已完成数一起给出，读法和月历格子右下角「已完成 / 总数」一致。
 const noteCountsLabel = computed(() => {
   const total = props.notes.length
   if (!total) return '0 条待办'
-  const open = props.notes.filter((note) => note.status !== 'completed').length
-  return open ? `共 ${total} 条 · 未完成 ${open}` : `共 ${total} 条 · 全部完成`
+  const done = props.notes.filter((note) => note.status === 'completed').length
+  return done === total
+    ? `共 ${total} 条 · 全部完成`
+    : `共 ${total} 条 · 已完成 ${done}`
 })
 watch(
   [() => props.dateKey, noteSignature],

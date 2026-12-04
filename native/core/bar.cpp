@@ -1343,8 +1343,10 @@ void CALLBACK Bar::WinEvent(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idO
                                      !SystemCompose(hwnd) &&
                                      !(GetWindowLongW(hwnd, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) &&
                                      CoversMonitor(hwnd, bar->hmonitor_);
+        // Borderless matches last for the whole session; exclusive needs a few seconds
+        // before SHQueryUserNotificationState catches up. Hold long enough either way.
         if (FullScreenApp(hwnd) || fullscreenFrame)
-            bar->yieldUntil_ = GetTickCount64() + 2000;
+            bar->yieldUntil_ = GetTickCount64() + 8000;
     }
     if (bar->settings_.taskbarApps != L"all") {
         // Relaying out moves the bar's windows; while a full-screen app holds the
@@ -1711,29 +1713,22 @@ void Bar::GuardStacking(const wchar_t* why)
         YieldToGame(cover ? cover : GetForegroundWindow());
         return;
     }
-    // A game switching to exclusive fullscreen is not visible to Windows for a few
-    // frames: the foreground window is still the one it replaced and
-    // SHQueryUserNotificationState still reports the old state. Raising the bar in
-    // that window takes the screen from the game and lands the user on the desktop.
-    // A caption-less window that covers the monitor is that moment, so the raise
-    // waits for it to settle instead of racing it. The desktop and the taskbars are
-    // not apps: they always cover the monitor, and counting them held the bar down
-    // forever (it could not be brought back at all).
+    // A caption-less window that fills the monitor is a borderless/exclusive game
+    // (or the few frames before exclusive mode reports itself). Raising the TOPMOST
+    // bar over it takes the screen away and lands the user on the desktop — LoL
+    // 无边框 stays in this state for the whole match, so a timed "settle then raise"
+    // is wrong; stand down for as long as the frame covers the monitor.
+    // The desktop and the taskbars always cover the monitor and are excluded above.
     const bool fullscreenFrame = cover && IsWindowVisible(cover) && !IsIconic(cover) && !ShellSurface(cover) &&
                                  !SystemCompose(cover) &&
                                  !(GetWindowLongW(cover, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) &&
                                  CoversMonitor(cover, hmonitor_);
     if (fullscreenFrame) {
-        const ULONGLONG now = GetTickCount64();
-        if (!fullscreenSettleUntil_) {
-            fullscreenSettleUntil_ = now + 2000;
-            Log(L"bar: a fullscreen window just appeared; holding the bar down while it settles");
-        }
-        if (now < fullscreenSettleUntil_)
-            return;
-    } else {
         fullscreenSettleUntil_ = 0;
+        YieldToGame(cover);
+        return;
     }
+    fullscreenSettleUntil_ = 0;
     if (!cover)
         return;
     ULONGLONG now = GetTickCount64();

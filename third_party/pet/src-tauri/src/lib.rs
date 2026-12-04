@@ -6,6 +6,7 @@
 //! The pet runs as a child process of the Yunzhao desktop app. Preferences are
 //! shared with the host settings page through files under %LOCALAPPDATA%\Yunzhao.
 mod commands;
+mod fullscreen;
 mod input;
 mod menu;
 mod state;
@@ -97,11 +98,17 @@ fn watch_host_settings(app: tauri::AppHandle) {
             frame.privacy = settings.privacy_mode;
         }
         let _ = app.emit(state::EVENT_PET_SETTINGS, &settings);
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_ignore_cursor_events(settings.click_through);
-        }
+        apply_window_prefs(&app, &settings);
         let _ = store::publish_state(&app, &settings);
     });
+}
+
+fn apply_window_prefs(app: &tauri::AppHandle, settings: &state::Settings) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.set_ignore_cursor_events(settings.click_through);
+    let _ = window.set_always_on_top(settings.always_on_top);
 }
 
 pub fn run() {
@@ -126,7 +133,7 @@ pub fn run() {
             *app.state::<AppState>().settings.lock().unwrap() = settings.clone();
 
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_ignore_cursor_events(settings.click_through);
+                apply_window_prefs(&handle, &settings);
                 // Restore the pet's last position, if one was saved.
                 // Guard against positions that are off-screen (monitor changed / removed).
                 if let Some(pos) = store::load_position(&handle) {
@@ -169,6 +176,7 @@ pub fn run() {
             menu::setup_tray(&handle)?;
             input::start(handle.clone());
             watch_host_settings(handle.clone());
+            fullscreen::watch(handle.clone());
             // Publish the starting values so the host settings page can show them.
             let _ = store::publish_state(&handle, &initial);
             Ok(())

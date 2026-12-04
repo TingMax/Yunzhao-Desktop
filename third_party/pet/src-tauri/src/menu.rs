@@ -40,8 +40,47 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, Box<dyn std::error::E
     Ok(menu)
 }
 
+fn hosted_by_yunzhao() -> bool {
+    std::env::var_os("YUNZHAO_HOST").is_some()
+}
+
+/// When Yunzhao hosts the pet, open the host settings page instead of a second
+/// settings window that duplicates the same controls.
+fn open_host_pet_settings() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    // Development: .../Yunzhao/Pet/yunzhao-pet.exe → .../Yunzhao/Settings/
+    // Packaged: same relative layout beside the pet binary.
+    let candidates = [
+        dir.join("..").join("Settings").join("Yunzhao.Settings.exe"),
+        dir.join("Yunzhao.Settings.exe"),
+        dir.join("Settings").join("Yunzhao.Settings.exe"),
+    ];
+    for path in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        match std::process::Command::new(&path)
+            .args(["--page", "pet"])
+            .spawn()
+        {
+            Ok(_) => return true,
+            Err(e) => eprintln!("open Yunzhao settings: {e}"),
+        }
+    }
+    false
+}
+
 /// Create (or focus) the settings window.
 pub fn open_settings(app: &AppHandle) {
+    if hosted_by_yunzhao() && open_host_pet_settings() {
+        return;
+    }
+
     // Decide a position near the pet window before creating/showing settings.
     let (x, y): (f64, f64) = match app.get_webview_window("main").and_then(|w| w.outer_position().ok()) {
         Some(pos) => {

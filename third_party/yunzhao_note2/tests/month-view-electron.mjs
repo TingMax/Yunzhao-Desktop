@@ -1455,7 +1455,7 @@ async function runMonthViewTests() {
       const activateRect = activate.getBoundingClientRect()
       const quickCreateRect = quickCreate.getBoundingClientRect()
       return {
-        // 徽标读作“未完成 / 总数”，总数在独立的一段里。
+        // 徽标读作“已完成 / 总数”，总数在独立的一段里。
         text: badge.querySelector('.month-day-cell__count-label')?.textContent?.trim() || '',
         full: badge.textContent.replace(/\\s+/g, '').trim(),
         title: badge.title,
@@ -1472,9 +1472,9 @@ async function runMonthViewTests() {
       }
     })()`)
     assert.equal(countBadge.text, '10', '便签数量徽标必须只显示总数数字')
-    // 未完成数与总数并排：新建的待办都还没完成，所以两段数字相同。
-    assert.equal(countBadge.full, '10/10', '数量徽标必须在总数左侧显示未完成数')
-    assert.match(countBadge.title, /未完成 10 条/, '数量徽标的说明必须给出未完成数')
+    // 已完成数与总数并排：新建的待办都还没完成，所以左侧为 0。
+    assert.equal(countBadge.full, '0/10', '数量徽标必须在总数左侧显示已完成数')
+    assert.match(countBadge.title, /共 10 条待办/, '数量徽标的说明必须给出当天总数')
     assert.ok(
       countBadge.rightGap > 0 && countBadge.bottomGap > 0,
       '便签数量徽标必须位于日期格右下角'

@@ -124,11 +124,11 @@ const noteById = computed(() => new Map(calendarItems.value.map((note) => [Strin
 const noteCounts = computed(() =>
   noteCountsByDate(activeDays.value, calendarItems.value, props.todayKey)
 )
-// 不是“已完成”的都算未完成，跨日的横条在它覆盖的每一天都计数。
-const openNoteCounts = computed(() =>
+// 左数只计已完成；跨日横条在覆盖到的每一天都计入当天总数与完成数。
+const completedNoteCounts = computed(() =>
   noteCountsByDate(
     activeDays.value,
-    calendarItems.value.filter((note) => note.status !== 'completed'),
+    calendarItems.value.filter((note) => note.status === 'completed'),
     props.todayKey
   )
 )
@@ -229,14 +229,14 @@ function dayHasHiddenNotes(day) {
 
 function dayCountLabel(day) {
   const total = noteCounts.value.get(day.key) || 0
-  const open = openNoteCounts.value.get(day.key) || 0
-  const done = total - open
+  const done = completedNoteCounts.value.get(day.key) || 0
   const previewCount = recurringPreviewCounts.value.get(day.key) || 0
   const previewSuffix = previewCount ? `，其中 ${previewCount} 条循环待办预览` : ''
-  const openSuffix = open ? `，未完成 ${open} 条` : done ? '，全部已完成' : ''
+  const doneSuffix =
+    total && done === total ? '，全部已完成' : done ? `，已完成 ${done} 条` : ''
   return dayHasHiddenNotes(day)
-    ? `${day.key} 共 ${total} 条待办${previewSuffix}${openSuffix}，已显示 ${visibleNoteCounts.value.get(day.key) || 0} 条，点击预览全部`
-    : `${day.key} 共 ${total} 条待办${previewSuffix}${openSuffix}，点击查看全部`
+    ? `${day.key} 共 ${total} 条待办${previewSuffix}${doneSuffix}，已显示 ${visibleNoteCounts.value.get(day.key) || 0} 条，点击预览全部`
+    : `${day.key} 共 ${total} 条待办${previewSuffix}${doneSuffix}，点击查看全部`
 }
 
 function toggleCountPreview(day, event) {
@@ -1101,7 +1101,9 @@ const protectedDraft = useDraftProtection({
               :class="{
                 'is-hidden': activeQuickCreateKey === day.key,
                 'is-overflow': dayHasHiddenNotes(day),
-                'is-all-done': !openNoteCounts.get(day.key)
+                'is-all-done':
+                  (completedNoteCounts.get(day.key) || 0) > 0 &&
+                  (completedNoteCounts.get(day.key) || 0) >= (noteCounts.get(day.key) || 0)
               }"
               :tabindex="day.key === tabStopKey && activeQuickCreateKey !== day.key ? 0 : -1"
               :disabled="activeQuickCreateKey === day.key"
@@ -1112,10 +1114,9 @@ const protectedDraft = useDraftProtection({
               @click.stop="toggleCountPreview(day, $event)"
               @dblclick.stop
             >
-              <!-- 未完成数在左、总数在右，斜线分开：一眼看得出还有几件没做完。
-                   未完成数与总数相同时照常并列，读起来仍是“还剩几件 / 一共几件”。 -->
-              <span class="month-day-cell__count-open" aria-hidden="true">{{
-                openNoteCounts.get(day.key) || 0
+              <!-- 已完成数在左、当天总数在右，斜线分开：一眼看出做完几件 / 一共几件。 -->
+              <span class="month-day-cell__count-done" aria-hidden="true">{{
+                completedNoteCounts.get(day.key) || 0
               }}</span>
               <span class="month-day-cell__count-sep" aria-hidden="true">/</span>
               <span class="month-day-cell__count-label">{{ noteCounts.get(day.key) }}</span>
@@ -1507,9 +1508,9 @@ const protectedDraft = useDraftProtection({
     transform 220ms var(--ease-standard);
   white-space: nowrap;
 }
-/* 未完成数用强调色，总数保持中性：两段数字靠颜色和一条细斜线分开。 */
-.month-day-cell__count-open {
-  color: var(--ui-accent);
+/* 已完成数用完成色强调，总数保持中性：两段数字靠颜色和一条细斜线分开。 */
+.month-day-cell__count-done {
+  color: var(--ui-status-completed);
   font-weight: 650;
   pointer-events: none;
 }
@@ -1519,10 +1520,10 @@ const protectedDraft = useDraftProtection({
   opacity: 0.55;
   pointer-events: none;
 }
-.month-day-cell__count.is-all-done .month-day-cell__count-open {
+.month-day-cell__count.is-all-done .month-day-cell__count-done {
   color: var(--ui-status-completed);
 }
-.month-day-cell__count.is-overflow .month-day-cell__count-open,
+.month-day-cell__count.is-overflow .month-day-cell__count-done,
 .month-day-cell__count.is-overflow .month-day-cell__count-sep {
   color: inherit;
   opacity: 0.82;

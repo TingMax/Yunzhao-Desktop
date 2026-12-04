@@ -23,13 +23,26 @@ const fieldRef = ref(null)
 const invalid = ref(false)
 const hasExistingProgress = computed(() => Boolean(String(props.note?.progress ?? '').trim()))
 
-const title = computed(() => {
+const noteLabel = computed(() => {
   const text = String(props.note?.content || '').trim()
-  if (!text) {
-    if (props.completion) return '这条待办的处理结果'
-    return hasExistingProgress.value ? '修改处理结果 / 进度' : '补充处理结果 / 进度'
+  if (!text) return ''
+  return text.length > 36 ? `${text.slice(0, 36)}…` : text
+})
+
+const title = computed(() => {
+  if (props.completion) return '标记完成'
+  return hasExistingProgress.value ? '修改处理结果 / 进度' : '补充处理结果 / 进度'
+})
+
+const subtitle = computed(() => {
+  if (props.completion) {
+    return noteLabel.value
+      ? `为「${noteLabel.value}」写下处理结果或目前进度，之后在日历上能直接看到。`
+      : '写下这次处理的结果或目前的进度，之后在日历上能直接看到。'
   }
-  return text.length > 28 ? `${text.slice(0, 28)}…` : text
+  return noteLabel.value
+    ? `随时记下「${noteLabel.value}」做到哪一步；清空即表示暂时没有结果。`
+    : '随时记下这件事做到哪一步；清空即表示暂时没有结果。'
 })
 
 async function syncOpenState() {
@@ -100,14 +113,7 @@ function onKeydown(event) {
   <AppModalShell
     :visible="visible"
     :title="title"
-    :eyebrow="
-      completion ? '标记完成' : hasExistingProgress ? '修改处理结果' : '补充处理结果'
-    "
-    :subtitle="
-      completion
-        ? '写下这次处理的结果或目前的进度，之后在日历上能直接看到。'
-        : '随时记下这件事做到哪一步；清空即表示暂时没有结果。'
-    "
+    :subtitle="subtitle"
     :aria-label="
       completion
         ? '填写待办的处理结果或进度'

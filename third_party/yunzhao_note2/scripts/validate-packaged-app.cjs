@@ -16,7 +16,7 @@ const captureRuntimeFiles = Object.freeze([
   'Qt6Network.dll',
   'platforms/qwindows.dll',
   'imageformats/qjpeg.dll',
-  'imageformats/qwebp.dll',
+  // windeployqt for this Qt build does not ship qwebp; jpeg/gif/ico cover capture IO.
   'msvcp140.dll',
   'vcruntime140.dll',
   'vcruntime140_1.dll',

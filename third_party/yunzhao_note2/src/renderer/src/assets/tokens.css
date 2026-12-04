@@ -139,10 +139,11 @@ html {
   --ui-accent-subtle: color-mix(in srgb, var(--ui-accent) 15%, transparent);
   --ui-warning: rgb(255, 149, 0);
 
-  /* 模态内容必须先形成稳定表面，再承载内部控件；用户透明度仍可向上调高。 */
+  /* 模态内容必须先形成稳定表面，再承载内部控件；用户透明度仍可向上调高。
+   * 底板过透时，背后模糊的同名待办字会透进来，看起来像标题重影。 */
   --surface-panel: rgb(var(--bg-color) / max(var(--popup-opacity), 0.52));
-  --surface-modal: rgb(var(--bg-color) / max(var(--popup-opacity), 0.72));
-  --surface-modal-scrim: rgba(0, 0, 0, 0.12);
+  --surface-modal: rgb(var(--bg-color) / max(var(--popup-opacity), 0.96));
+  --surface-modal-scrim: rgba(0, 0, 0, 0.28);
 
   /* 高频交互浮层使用稳定的实体表面，而非局部毛玻璃。
    * 背景色与文字色均来自运行时设置，因此主题改变时会同步更新。 */

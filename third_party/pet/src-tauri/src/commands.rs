@@ -14,9 +14,10 @@ fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
 }
 
 #[tauri::command]
-pub fn get_state(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<Value, String> {
-    let settings = store::load(&app);
-    *state.settings.lock().unwrap() = settings.clone();
+pub fn get_state(state: tauri::State<'_, AppState>) -> Result<Value, String> {
+    // Use live memory filled at startup / by the host poll. Reloading pet-ui.json
+    // onto defaults would wipe breed/scale/sounds when the host wrote a partial patch.
+    let settings = state.settings.lock().unwrap().clone();
     let mut frame = state.frame.lock().unwrap();
     frame.seq = state.next_frame_seq();
     frame.paused = settings.paused;
@@ -80,6 +81,10 @@ pub fn update_settings(
         frame.privacy = settings.privacy_mode;
     }
     app.emit(EVENT_PET_SETTINGS, &settings).map_err(|e| e.to_string())?;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_ignore_cursor_events(settings.click_through);
+        let _ = window.set_always_on_top(settings.always_on_top);
+    }
     // Let the host settings page show the values the pet is actually using.
     let _ = store::publish_state(&app, &settings);
     Ok(serde_json::to_value(settings).unwrap())

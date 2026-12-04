@@ -178,9 +178,9 @@ function dayMark(day) {
     if (!total) return null
     return { done: false, count: total, total }
   }
-  // 全部完成才打勾；否则给出未完成数和总数，避免把“已完成”误读成还有事要做。
-  if (!open) return { done: true, count: 0, total }
-  return { done: false, count: open, total }
+  // 全部完成才打勾；否则左已完成、右总数，与月历格子底部徽标同一套读法。
+  if (!open) return { done: true, count: total, total }
+  return { done: false, count: total - open, total }
 }
 
 function courseAt(wd, period) {
@@ -439,11 +439,8 @@ function saveClock() {
         <span
           v-else-if="dayMark(day)"
           class="mark"
-          :aria-label="`${dayMark(day).count} 条未完成待办`"
-          ><b>{{ dayMark(day).count }}</b
-          ><small v-if="dayMark(day).total > dayMark(day).count">{{
-            dayMark(day).total
-          }}</small></span
+          :aria-label="`已完成 ${dayMark(day).count} 条，共 ${dayMark(day).total} 条待办`"
+          ><b>{{ dayMark(day).count }}</b>/<small>{{ dayMark(day).total }}</small></span
         >
       </button>
 
@@ -986,7 +983,7 @@ function saveClock() {
 .day.today > .mark {
   color: var(--ui-on-primary);
 }
-/* 未完成数在前、总数在后，与月历格子底部的小标记同一套读法。 */
+/* 已完成数在前、总数在后，与月历格子底部的小标记同一套读法。 */
 .day > .mark:not(.is-done) {
   gap: calc(3rem * var(--timetable-badge-scale, 0.7));
 }
